@@ -27,7 +27,7 @@
     },
     "packages/adonis": {
       "name": "adonis-outbox",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@adonis-outbox/core": "workspace:*",
         "@adonis-outbox/drizzle": "workspace:*",
@@ -52,7 +52,7 @@
     },
     "packages/core": {
       "name": "@adonis-outbox/core",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@standard-schema/spec": "^1.0.0",
       },
@@ -65,7 +65,7 @@
     },
     "packages/drizzle": {
       "name": "@adonis-outbox/drizzle",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@adonis-outbox/core": "workspace:*",
       },
@@ -80,7 +80,7 @@
     },
     "packages/lucid": {
       "name": "@adonis-outbox/lucid",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@adonis-outbox/core": "workspace:*",
       },
@@ -97,7 +97,7 @@
     },
     "playground/basic": {
       "name": "@adonis-outbox/playground-basic",
-      "version": "0.0.0",
+      "version": "0.0.1",
       "dependencies": {
         "@vinejs/vine": "^4.4.0",
         "adonis-outbox": "workspace:*",

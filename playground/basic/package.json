@@ -1,6 +1,6 @@
 {
   "name": "@adonis-outbox/playground-basic",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Runnable end-to-end example of adonis-outbox on Postgres, Drizzle and VineJS",
   "license": "MIT",
