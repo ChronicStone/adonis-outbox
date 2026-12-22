@@ -1,111 +1,107 @@
 <template>
   <DiagramFrame
     label="With a separate queue, the invoice commits, the process dies before the push, and the queue never gets the job. With adonis-outbox, the invoice and its task commit in one Postgres transaction, a worker is notified, claims the task and finishes it."
-    wide="760 370"
-    narrow="326 716"
+    wide="760 424"
+    narrow="326 744"
   >
     <template #wide>
-      <text class="title" y="13">A separate queue</text>
-      <text class="end" x="760" y="13">The invoice is saved. The job is lost.</text>
-      <DiagramCommit box="0 30 300 98" end="COMMIT" />
-      <DiagramCell
-        box="12 64 276 52"
-        tone="raised"
-        title="invoices"
-        note="INV-2041"
-        meta="1,280.00 EUR"
-      />
-      <DiagramWire path="288,90 372,90" />
-      <DiagramCell box="372 64 188 52" tone="hatched" title="process dies" />
-      <DiagramWire path="560,90 628,90" dashed />
-      <DiagramCell box="628 64 132 52" tone="empty" title="queue" note="No job" center />
+      <text class="heading" y="13">With a separate queue</text>
+      <text class="end" x="760" y="13">The invoice is saved, the job is lost</text>
+      <DiagramBody box="0 34 340 126" name="POSTGRES · TX" end="COMMIT" />
+      <DiagramCell box="17 51 306 68" tone="graphite" label="invoices" title="INV-2041" large />
+      <DiagramWire path="340,85 438,85" tip="none" />
+      <path class="broken" d="M446 80l10 10M456 80l-10 10" />
+      <text class="middle bright" x="451" y="62">The process dies</text>
+      <DiagramWire path="466,85 552,85" faint />
+      <DiagramCell box="560 51 200 68" tone="well" label="Queue" title="Empty" large />
 
-      <path class="hair" d="M0 160.500H760" />
-
-      <text class="title" y="197">adonis-outbox</text>
-      <text class="end" x="760" y="197">Both rows commit, or neither does.</text>
-      <DiagramCommit box="0 214 300 156" end="COMMIT" />
+      <text class="heading" y="213">With adonis-outbox</text>
+      <text class="end" x="760" y="213">Both rows commit, or neither does</text>
+      <DiagramBody box="0 230 340 194" name="POSTGRES · TX" end="COMMIT" />
       <DiagramCell
-        box="12 248 276 58"
-        tone="raised"
+        box="17 247 306 71"
+        tone="graphite"
         locked
-        round="top"
-        title="invoices"
-        note="INV-2041"
-        meta="1,280.00 EUR"
+        label="invoices"
+        title="INV-2041"
+        large
       />
       <DiagramCell
-        box="12 306 276 52"
-        tone="solid"
-        round="bottom"
-        title="outbox_task"
-        note="invoice.send"
-        meta="QUEUED"
+        box="17 318 306 65"
+        tone="light"
+        label="outbox_task"
+        title="invoice.send"
+        state="QUEUED"
+        large
         :tails="3"
       />
-      <DiagramWire path="288,332 372,332" />
-      <text class="mono middle" x="334" y="320">NOTIFY</text>
-      <DiagramCell
-        box="372 306 188 52"
-        tone="plain"
-        center
-        title="FOR UPDATE SKIP LOCKED"
-        note="A worker claims it"
-      />
-      <DiagramWire path="560,332 628,332" />
-      <DiagramCell box="628 306 132 52" tone="solid" title="DONE" center />
+      <DiagramCell box="448 304 312 92" tone="graphite" :radius="16" />
+      <DiagramWire path="340,350 476,350" lit tip="none" />
+      <text class="state middle" x="394" y="336">NOTIFY</text>
+      <circle class="port" cx="498" cy="350" r="22" />
+      <circle class="core" cx="498" cy="350" r="5" />
+      <text x="536" y="341">Worker</text>
+      <text class="name" x="536" y="363">Claims and runs it</text>
+      <DiagramCell box="684 335 60 30" tone="light" title="DONE" code center :radius="8" />
     </template>
     <template #narrow>
-      <text class="title" y="13">A separate queue</text>
-      <text y="35">The invoice is saved. The job is lost.</text>
-      <DiagramCommit box="0 50 326 98" end="COMMIT" />
-      <DiagramCell
-        box="12 84 302 52"
-        tone="raised"
-        title="invoices"
-        note="INV-2041"
-        meta="1,280.00 EUR"
-      />
-      <DiagramWire path="163,136 163,176" />
-      <DiagramCell box="63 176 200 44" tone="hatched" title="process dies" />
-      <DiagramWire path="163,220 163,248" dashed />
-      <DiagramCell box="63 248 200 48" tone="empty" title="queue" note="No job" center />
+      <text class="heading" y="13">With a separate queue</text>
+      <text y="35">The invoice is saved, the job is lost</text>
+      <DiagramBody box="0 54 326 126" name="POSTGRES · TX" end="COMMIT" />
+      <DiagramCell box="17 71 292 68" tone="graphite" label="invoices" title="INV-2041" large />
+      <DiagramWire path="44,180 44,212" tip="none" />
+      <path class="broken" d="M39 220l10 10M49 220l-10 10" />
+      <text class="bright" x="64" y="230">The process dies</text>
+      <DiagramWire path="44,240 44,270" faint />
+      <DiagramCell box="0 278 326 60" tone="well" label="Queue" title="Empty" large />
 
-      <path class="hair" d="M0 328.500H326" />
-
-      <text class="title" y="369">adonis-outbox</text>
-      <text y="391">Both rows commit, or neither does.</text>
-      <DiagramCommit box="0 406 326 156" end="COMMIT" />
+      <text class="heading" y="393">With adonis-outbox</text>
+      <text y="415">Both rows commit, or neither does</text>
+      <DiagramBody box="0 434 326 194" name="POSTGRES · TX" end="COMMIT" />
       <DiagramCell
-        box="12 440 302 58"
-        tone="raised"
+        box="17 451 292 71"
+        tone="graphite"
         locked
-        round="top"
-        title="invoices"
-        note="INV-2041"
-        meta="1,280.00 EUR"
+        label="invoices"
+        title="INV-2041"
+        large
       />
       <DiagramCell
-        box="12 498 302 52"
-        tone="solid"
-        round="bottom"
-        title="outbox_task"
-        note="invoice.send"
-        meta="QUEUED"
+        box="17 522 292 65"
+        tone="light"
+        label="outbox_task"
+        title="invoice.send"
+        state="QUEUED"
+        large
         :tails="3"
       />
-      <DiagramWire path="163,550 163,596" />
-      <text class="mono" x="175" y="583">NOTIFY</text>
-      <DiagramCell
-        box="63 596 200 52"
-        tone="plain"
-        center
-        title="FOR UPDATE SKIP LOCKED"
-        note="A worker claims it"
-      />
-      <DiagramWire path="163,648 163,676" />
-      <DiagramCell box="63 676 200 40" tone="solid" title="DONE" center />
+      <DiagramCell box="0 664 326 80" tone="graphite" :radius="16" />
+      <DiagramWire path="44,628 44,682" lit tip="none" />
+      <text class="state" x="58" y="650">NOTIFY</text>
+      <circle class="port" cx="44" cy="704" r="22" />
+      <circle class="core" cx="44" cy="704" r="5" />
+      <text x="82" y="695">Worker</text>
+      <text class="name" x="82" y="717">Claims and runs it</text>
+      <DiagramCell box="250 689 60 30" tone="light" title="DONE" code center :radius="8" />
     </template>
     Two systems leave a gap that a crash can fall into. One transaction has no gap.
   </DiagramFrame>
 </template>
+
+<style scoped>
+.broken {
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.port {
+  fill: #2a2a2a;
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 1.25;
+}
+
+.core {
+  fill: #fff;
+}
+</style>

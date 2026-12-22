@@ -11,12 +11,59 @@ defineProps<{
 
 <template>
   <figure class="doc-diagram">
-    <svg class="wide" role="img" :aria-label="label" :viewBox="`0 0 ${wide}`">
-      <slot name="wide" />
+    <!-- The materials. Apart from the drawings: from a hidden one, they would not paint. -->
+    <svg class="materials" aria-hidden="true">
+      <defs>
+        <linearGradient id="diagram-light" x2="0" y2="1">
+          <stop stop-color="#fff" />
+          <stop offset="1" stop-color="#d9d9d9" />
+        </linearGradient>
+        <linearGradient id="diagram-graphite" x2="0" y2="1">
+          <stop stop-color="#444" />
+          <stop offset="1" stop-color="#343434" />
+        </linearGradient>
+        <linearGradient id="diagram-graphite-edge" x2="0" y2="1">
+          <stop stop-color="#fff" stop-opacity=".22" />
+          <stop offset=".5" stop-color="#fff" stop-opacity=".07" />
+          <stop offset="1" stop-color="#fff" stop-opacity=".03" />
+        </linearGradient>
+        <linearGradient id="diagram-body" x2="0" y2="1">
+          <stop stop-color="#2e2e2e" />
+          <stop offset="1" stop-color="#222" />
+        </linearGradient>
+        <linearGradient id="diagram-well-edge" x2="0" y2="1">
+          <stop stop-color="#000" stop-opacity=".7" />
+          <stop offset="1" stop-color="#fff" stop-opacity=".1" />
+        </linearGradient>
+        <linearGradient id="diagram-step" x2="0" y2="1">
+          <stop stop-color="#fff" stop-opacity=".2" />
+          <stop offset="1" stop-color="#fff" stop-opacity=".02" />
+        </linearGradient>
+        <filter id="diagram-lift" x="-30%" y="-40%" width="160%" height="220%">
+          <feDropShadow dx="0" dy="1" stdDeviation="1" flood-opacity=".5" />
+          <feDropShadow dx="0" dy="7" stdDeviation="8" flood-opacity=".38" />
+        </filter>
+        <!-- In the units of the drawing: a straight line has no height to take a share of. -->
+        <filter
+          id="diagram-glow"
+          filterUnits="userSpaceOnUse"
+          x="-40"
+          y="-40"
+          width="860"
+          height="1000"
+        >
+          <feGaussianBlur stdDeviation="5" />
+        </filter>
+      </defs>
     </svg>
-    <svg class="narrow" role="img" :aria-label="label" :viewBox="`0 0 ${narrow}`">
-      <slot name="narrow" />
-    </svg>
+    <div class="stage">
+      <svg class="wide" role="img" :aria-label="label" :viewBox="`0 0 ${wide}`">
+        <slot name="wide" />
+      </svg>
+      <svg class="narrow" role="img" :aria-label="label" :viewBox="`0 0 ${narrow}`">
+        <slot name="narrow" />
+      </svg>
+    </div>
     <figcaption><slot /></figcaption>
   </figure>
 </template>
@@ -24,29 +71,36 @@ defineProps<{
 <style>
 .doc-diagram {
   container-type: inline-size;
-  margin: 28px 0;
-  border: 1px solid var(--hair);
-  border-radius: 12px;
-  background: var(--panel);
+  margin: 32px 0 36px;
 
-  svg {
+  .materials {
+    position: absolute;
+    width: 0;
+    height: 0;
+  }
+
+  .stage {
+    padding: 40px 37px 42px;
+    border: 1px solid var(--hair);
+    border-radius: 16px;
+    background: radial-gradient(110% 100% at 50% 0, #1e1e1e, #151515 70%);
+  }
+
+  .stage svg {
     display: block;
     width: 100%;
     height: auto;
-    padding: 36px 36px 30px;
     overflow: visible;
   }
 
-  .narrow {
+  .stage .narrow {
     display: none;
   }
 
   figcaption {
-    margin: 0;
-    padding: 15px 36px 17px;
-    border-top: 1px solid var(--hair);
+    margin: 14px 0 0;
     font: 400 14px/22px var(--font-sans);
-    color: var(--muted);
+    color: var(--quiet);
     text-wrap: pretty;
   }
 
@@ -57,7 +111,25 @@ defineProps<{
 
   text {
     font: 400 13.5px/1 var(--font-sans);
-    fill: var(--muted);
+    fill: #a6a6a6;
+  }
+
+  .heading {
+    font-size: 17px;
+    font-weight: 500;
+    letter-spacing: -0.025em;
+    fill: var(--text);
+  }
+
+  .name {
+    font-size: 15.5px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    fill: #f2f2f2;
+  }
+
+  .small {
+    font-size: 12.5px;
   }
 
   .mono {
@@ -65,19 +137,14 @@ defineProps<{
     font-variant-ligatures: none;
   }
 
-  .title {
-    font-size: 15px;
-    font-weight: 500;
-    letter-spacing: -0.015em;
-    fill: var(--text);
-  }
-
-  .small {
-    font-size: 12.5px;
+  /* Engraved, like the labels on the object of the landing page. */
+  .state {
+    font: 400 11px/1 var(--font-mono);
+    letter-spacing: 0.05em;
   }
 
   .bright {
-    fill: var(--text);
+    fill: #f2f2f2;
   }
 
   .quiet {
@@ -85,7 +152,7 @@ defineProps<{
   }
 
   .ink {
-    fill: #666;
+    fill: #111;
   }
 
   .middle {
@@ -96,56 +163,40 @@ defineProps<{
     text-anchor: end;
   }
 
-  /* A line that separates, one that measures, and the moment everything turns on. */
-  .hair,
-  .measure,
-  .moment {
+  .glow {
     fill: none;
-    stroke: var(--hair);
+    stroke: rgba(255, 255, 255, 0.5);
+    stroke-width: 4;
+    filter: url('#diagram-glow');
   }
 
-  .measure {
-    stroke: rgba(255, 255, 255, 0.3);
-  }
-
-  .moment {
-    stroke: #fff;
-  }
-
-  .group {
-    fill: none;
-    stroke: var(--hair-2);
+  .grid {
+    stroke: rgba(255, 255, 255, 0.06);
   }
 }
 
 /* On a tablet the drawing takes the room of its margins, to keep its text large. */
 @container (max-width: 779px) {
-  .doc-diagram {
-    svg {
-      padding: 26px 20px 22px;
-    }
-
-    figcaption {
-      padding-inline: 20px;
-    }
+  .doc-diagram .stage {
+    padding: 28px 20px 30px;
   }
 }
 
 @container (max-width: 679px) {
   .doc-diagram {
-    .wide {
+    .stage {
+      padding: 26px 15px 28px;
+      border-radius: 14px;
+    }
+
+    .stage .wide {
       display: none;
     }
 
-    .narrow {
+    .stage .narrow {
       display: block;
-      max-width: 420px;
+      max-width: 390px;
       margin-inline: auto;
-      padding: 24px 16px 22px;
-    }
-
-    figcaption {
-      padding: 13px 16px 15px;
     }
   }
 }

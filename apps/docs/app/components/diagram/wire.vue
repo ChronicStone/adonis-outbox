@@ -2,13 +2,21 @@
 const props = defineProps<{
   /** The corners it goes through, as "x,y x,y". It points at the last one. */
   path: string
-  dashed?: boolean
-  /** Joins without pointing at anything. */
-  blunt?: boolean
+  /** The way that matters. */
+  lit?: boolean
+  /** The way an operator takes, or the one nothing took. */
+  faint?: boolean
+  /** Bends once between its two points, leaving and arriving along this axis. */
+  curve?: 'x' | 'y'
+  /** How it ends. An arrow, unless told otherwise. */
+  tip?: 'dot' | 'none'
 }>()
 
-const BEND = 7
-const HEAD = 7
+const BEND = 12
+const HEAD = 4.5
+
+/** A curve ends straight, so that its arrow does. */
+const LANDING = 6
 
 type Point = readonly [number, number]
 
@@ -23,66 +31,103 @@ const points = computed(() =>
 /** The point at a distance from one corner, on the way to another. */
 const toward = ([x, y]: Point, [toX, toY]: Point, distance: number): Point => {
   const length = Math.hypot(toX - x, toY - y) || 1
+  const reach = Math.min(distance, length / 2)
 
-  return [x + ((toX - x) * distance) / length, y + ((toY - y) * distance) / length]
+  return [x + ((toX - x) * reach) / length, y + ((toY - y) * reach) / length]
 }
 
-const line = computed(() =>
-  points.value
+const last = computed((): Point => points.value.at(-1) ?? [0, 0])
+
+const line = computed(() => {
+  const [first] = points.value
+
+  if (props.curve && first) {
+    const [[x, y], [toX, toY]] = [first, last.value]
+    const [middleX, middleY] = [(x + toX) / 2, (y + toY) / 2]
+
+    return props.curve === 'x'
+      ? `M${x} ${y}C${middleX} ${y} ${middleX - LANDING} ${toY} ${toX - LANDING} ${toY}H${toX}`
+      : `M${x} ${y}C${x} ${middleY} ${toX} ${middleY - LANDING} ${toX} ${toY - LANDING}V${toY}`
+  }
+
+  return points.value
     .map((point, index, all) => {
-      const before = all[index - 1]
-      const after = all[index + 1]
+      const [before, after] = [all[index - 1], all[index + 1]]
 
       if (!before) {
         return `M${point.join(' ')}`
       }
 
       if (!after) {
-        return `L${(props.blunt ? point : toward(point, before, HEAD - 1)).join(' ')}`
+        return `L${point.join(' ')}`
       }
 
       const [enter, leave] = [toward(point, before, BEND), toward(point, after, BEND)]
 
       return `L${enter.join(' ')}Q${point.join(' ')} ${leave.join(' ')}`
     })
-    .join(''),
-)
+    .join('')
+})
 
 const head = computed(() => {
   const [end, before] = points.value.toReversed()
 
-  if (!end || !before || props.blunt) {
+  if (!end || !before || props.tip) {
     return ''
   }
 
-  const [x, y] = toward(end, before, HEAD)
-  // A quarter turn from the way it points.
-  const [acrossX, acrossY] = [(end[1] - y) / 2, (x - end[0]) / 2]
+  const [x, y] = end
 
-  return `M${end.join(' ')}L${x + acrossX} ${y + acrossY}L${x - acrossX} ${y - acrossY}z`
+  const alongX = props.curve
+    ? props.curve === 'x'
+    : Math.abs(x - before[0]) > Math.abs(y - before[1])
+
+  const back = HEAD * (alongX ? Math.sign(before[0] - x) : Math.sign(before[1] - y))
+
+  return alongX
+    ? `M${x + back} ${y - HEAD}L${x} ${y}L${x + back} ${y + HEAD}`
+    : `M${x - HEAD} ${y + back}L${x} ${y}L${x + HEAD} ${y + back}`
 })
 </script>
 
 <template>
-  <g class="wire" :class="{ dashed }">
+  <g class="wire" :class="{ faint, lit }">
+    <path v-if="lit" class="glow" :d="line" />
     <path class="line" :d="line" />
     <path v-if="head" class="head" :d="head" />
+    <circle v-if="tip === 'dot'" class="dot" :cx="last[0]" :cy="last[1]" r="2.500" />
   </g>
 </template>
 
 <style>
 .doc-diagram .wire {
-  .line {
-    fill: none;
-    stroke: #7a7a7a;
-  }
-
-  &.dashed .line {
-    stroke-dasharray: 3 3;
-  }
-
+  .line,
   .head {
-    fill: #b4b4b4;
+    fill: none;
+    stroke: #747474;
+    stroke-width: 1.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .dot {
+    fill: #a8a8a8;
+  }
+
+  &.faint .line {
+    stroke: #5e5e5e;
+    stroke-dasharray: 0.1 4.5;
+    stroke-width: 1.6;
+  }
+
+  &.lit {
+    :is(.line, .head) {
+      stroke: #fff;
+    }
+
+    .dot {
+      fill: #fff;
+    }
   }
 }
 </style>

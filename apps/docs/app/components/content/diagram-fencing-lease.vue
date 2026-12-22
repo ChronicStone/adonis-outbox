@@ -1,153 +1,91 @@
 <template>
   <DiagramFrame
     label="Worker 1 claims a task with token a7f2, sends two heartbeats, then stalls. Two minutes after the last heartbeat its lease expires and the task is queued again. Worker 2 claims it with token c91e, sends the e-mail and settles it as DONE. When worker 1 wakes up, its fence finds another token and throws E_TASK_LEASE_LOST, so it sends nothing."
-    wide="760 336"
-    narrow="326 563"
+    wide="760 330"
+    narrow="326 556"
   >
     <template #wide>
-      <path
-        class="measure"
-        d="M96 22.500H760M96.500 22V28M162.500 22V26M228.500 22V28M294.500 22V26M360.500 22V28M426.500 22V26M558.500 22V26M624.500 22V28M690.500 22V26"
-      />
-      <text class="mono quiet" x="96" y="11">0 min</text>
-      <text class="mono quiet middle" x="228" y="11">1</text>
-      <text class="mono quiet middle" x="360" y="11">2</text>
-      <text class="mono bright middle" x="492" y="11">3</text>
-      <text class="mono quiet middle" x="624" y="11">4</text>
-      <path class="moment" d="M492.500 18V314" />
-      <text class="bright" x="502" y="47">Lease expires</text>
+      <path class="grid" d="M100.500 24V330M231.500 24V330M361.500 24V330M623.500 24V330" />
+      <text class="small quiet" x="100" y="11">0</text>
+      <text class="small quiet middle" x="231" y="11">1 min</text>
+      <text class="small quiet middle" x="361" y="11">2 min</text>
+      <text class="bright" x="504" y="12">Lease expires</text>
+      <text class="small quiet middle" x="623" y="11">4 min</text>
 
-      <text class="title" y="87">Worker 1</text>
-      <DiagramCell box="96 60 132 44" tone="solid" round="left" title="holds #a7f2" />
-      <DiagramCell box="228 60 264 44" tone="hatched" round="none" title="GC pause, no heartbeat" />
-      <DiagramCell
-        box="492 60 120 44"
-        tone="empty"
-        round="none"
-        open="left right"
-        title="frozen"
-        center
-      />
-      <text class="mono bright" x="612" y="47">await fence()</text>
-      <DiagramCell
-        box="612 60 148 44"
-        tone="plain"
-        round="right"
-        title="E_TASK_LEASE_LOST"
-        center
-      />
+      <text class="name" y="67">Worker 1</text>
+      <DiagramCell box="96 34 664 56" tone="well" :radius="13" />
+      <DiagramCell box="100 38 129 48" tone="light" title="#a7f2" code />
+      <DiagramCell box="233 38 256 48" tone="stall" title="GC pause" center />
+      <text class="quiet middle" x="551" y="67">Still asleep</text>
+      <DiagramCell box="608 38 148 48" tone="graphite" label="fence() throws" />
+      <text class="state bright" x="623" y="74">E_TASK_LEASE_LOST</text>
 
-      <DiagramWire path="104.5,104 104.5,156" />
-      <text class="small" x="114" y="126">claim</text>
-      <DiagramWire path="162.5,104 162.5,156" />
-      <text class="small" x="172" y="126">+30 s</text>
-      <DiagramWire path="228.5,104 228.5,156" />
-      <text class="small" x="237" y="126">+60 s</text>
-      <path class="measure" d="M229 142.500H312M408 142.500H492" />
-      <text class="small middle" x="360" y="146">2 min of lease</text>
-      <DiagramWire path="650.5,156 650.5,104" />
-      <text class="small" x="660" y="134">another token</text>
+      <text class="name" y="185">The row</text>
+      <DiagramCell box="96 152 664 56" tone="well" :radius="13" />
+      <DiagramCell box="100 156 389 48" tone="graphite" title="#a7f2" code state="RUNNING" />
+      <text class="state quiet middle" x="526" y="184">QUEUED</text>
+      <DiagramCell box="558 156 136 48" tone="graphite" title="#c91e" code state="RUNNING" />
+      <DiagramCell box="698 156 58 48" tone="graphite" />
+      <text class="state bright middle" x="727" y="184">DONE</text>
 
-      <text class="mono bright" y="182">outbox_task</text>
-      <DiagramCell
-        box="96 156 396 44"
-        tone="raised"
-        round="left"
-        title="RUNNING"
-        meta="claim_token #a7f2"
-      />
-      <DiagramCell
-        box="492 156 66 44"
-        tone="empty"
-        round="none"
-        open="left right"
-        title="QUEUED"
-        center
-      />
-      <DiagramCell box="558 156 143 44" tone="raised" round="none" title="RUNNING #c91e" center />
-      <DiagramCell box="701 156 59 44" tone="raised" round="right" title="DONE" center />
+      <text class="name" y="303">Worker 2</text>
+      <DiagramCell box="96 270 664 56" tone="well" :radius="13" />
+      <DiagramCell box="558 274 136 48" tone="light" title="#c91e" code />
+      <text class="ink end" x="679" y="303">sends</text>
 
-      <DiagramWire path="566.5,252 566.5,200" />
-      <text class="small" x="576" y="230">claim</text>
-      <DiagramWire path="624.5,252 624.5,200" />
-      <text class="small" x="634" y="230">+30 s</text>
-      <DiagramWire path="693.5,252 693.5,200" />
-      <text class="small" x="703" y="230">settle</text>
-
-      <text class="title" y="279">Worker 2</text>
-      <DiagramCell box="558 252 143 44" tone="solid" title="holds #c91e" />
-      <path d="M668.500 288V296" stroke="#111" />
-      <path class="measure" d="M668.500 296V312" />
-      <text class="mono bright middle" x="668" y="328">mailer.send()</text>
-      <text class="small" x="96" y="270">A settle only writes while the token matches:</text>
-      <text class="mono bright" x="96" y="290">WHERE id = … AND claim_token = '#c91e'</text>
+      <DiagramWire path="118,86 118,156" tip="dot" />
+      <text class="small" x="127" y="115">Claim</text>
+      <DiagramWire path="172,86 172,156" tip="dot" />
+      <DiagramWire path="221,86 221,156" tip="dot" />
+      <text class="small" x="231" y="115">Last heartbeat</text>
+      <DiagramWire path="228,136 316,136" tip="none" />
+      <text class="small middle" x="361" y="140">2 min lease</text>
+      <DiagramWire path="406,136 482,136" />
+      <DiagramWire path="636,156 636,93" />
+      <text class="small bright" x="647" y="125">Another token</text>
+      <DiagramWire path="576,274 576,204" tip="dot" />
+      <text class="small" x="585" y="243">Claim</text>
+      <DiagramWire path="676,274 676,204" tip="dot" />
+      <text class="small" x="685" y="243">Settle</text>
+      <DiagramWire path="491,2 491,330" lit tip="none" />
     </template>
     <template #narrow>
-      <text class="title middle" x="50" y="13">Worker 1</text>
-      <text class="mono bright middle" x="163" y="13">outbox_task</text>
-      <text class="title middle" x="276" y="13">Worker 2</text>
+      <text class="name middle" x="51" y="13">Worker 1</text>
+      <text class="name middle" x="164" y="13">The row</text>
+      <text class="name middle" x="276" y="13">Worker 2</text>
+      <DiagramCell box="0 32 102 524" tone="well" :radius="13" />
+      <DiagramCell box="118 32 92 524" tone="well" :radius="13" />
+      <DiagramCell box="226 32 100 524" tone="well" :radius="13" />
 
-      <path class="moment" d="M0 340.500H326" />
-      <text class="bright" x="240" y="332">Lease expires</text>
+      <DiagramCell box="4 36 94 102" tone="light" />
+      <text class="mono ink middle" x="51" y="91">#a7f2</text>
+      <DiagramCell box="4 142 94 196" tone="stall" title="GC pause" center />
+      <text class="quiet middle" x="51" y="390">Asleep</text>
+      <DiagramCell box="4 436 94 116" tone="graphite" />
+      <text class="small middle" x="51" y="474">fence()</text>
+      <text class="small middle" x="51" y="491">throws</text>
+      <text class="state bright middle" x="51" y="514">LEASE_LOST</text>
 
-      <DiagramCell box="0 34 100 102" tone="solid" round="top" />
-      <text class="mono" style="fill: #111" x="11" y="58">holds #a7f2</text>
-      <text class="small ink" x="11" y="90">+30 s</text>
-      <text class="small ink" x="11" y="126">+60 s</text>
-      <DiagramWire path="100,54 120,54" />
-      <DiagramWire path="100,86 120,86" />
-      <DiagramWire path="100,122 120,122" />
-      <DiagramCell box="0 136 100 204" tone="hatched" round="none" title="GC pause" />
-      <DiagramCell
-        box="0 341 100 102"
-        tone="empty"
-        round="none"
-        open="top bottom"
-        title="frozen"
-        center
-      />
-      <DiagramCell box="0 443 100 76" tone="plain" round="bottom" />
-      <text class="mono middle" x="50" y="466">fence()</text>
-      <text class="mono bright middle" x="50" y="486">E_TASK_</text>
-      <text class="mono bright middle" x="50" y="502">LEASE_LOST</text>
-      <DiagramWire path="120,481 100,481" />
+      <DiagramCell box="122 36 84 302" tone="graphite" label="RUNNING" title="#a7f2" code center />
+      <text class="state quiet middle" x="164" y="371">QUEUED</text>
+      <DiagramCell box="122 394 84 108" tone="graphite" label="RUNNING" title="#c91e" code center />
+      <DiagramCell box="122 506 84 46" tone="graphite" title="DONE" code center />
 
-      <path class="measure" d="M224 122.500H240M232.500 122V340" />
-      <text class="small" x="244" y="226">2 min</text>
-      <text class="small" x="244" y="243">of lease</text>
+      <text class="small quiet middle" x="276" y="222">2 min after</text>
+      <text class="small quiet middle" x="276" y="240">the last</text>
+      <text class="small quiet middle" x="276" y="258">heartbeat</text>
+      <text class="bright end" x="320" y="328">Lease expires</text>
+      <DiagramCell box="230 394 92 108" tone="light" />
+      <text class="mono ink middle" x="276" y="444">#c91e</text>
+      <text class="ink middle" x="276" y="465">sends</text>
 
-      <DiagramCell
-        box="120 34 86 306"
-        tone="raised"
-        round="top"
-        title="RUNNING"
-        note="#a7f2"
-        center
-      />
-      <DiagramCell
-        box="120 341 86 52"
-        tone="empty"
-        round="none"
-        open="top bottom"
-        title="QUEUED"
-        center
-      />
-      <DiagramCell
-        box="120 393 86 126"
-        tone="raised"
-        round="none"
-        title="RUNNING"
-        note="#c91e"
-        center
-      />
-      <DiagramCell box="120 519 86 44" tone="raised" round="bottom" title="DONE" center />
-
-      <DiagramCell box="226 393 100 126" tone="solid" />
-      <text class="mono" style="fill: #111" x="237" y="417">holds #c91e</text>
-      <text class="mono" style="fill: #111" x="237" y="466">send()</text>
-      <DiagramWire path="226,413 206,413" />
-      <DiagramWire path="226,503 206,503" />
-      <text class="small ink" x="237" y="507">settles</text>
+      <DiagramWire path="98,50 122,50" tip="dot" />
+      <DiagramWire path="98,87 122,87" tip="dot" />
+      <DiagramWire path="98,128 122,128" tip="dot" />
+      <DiagramWire path="122,482 102,482" />
+      <DiagramWire path="230,410 206,410" tip="dot" />
+      <DiagramWire path="230,488 206,488" tip="dot" />
+      <DiagramWire path="0,340 326,340" lit tip="none" />
     </template>
     White is the worker that owns the task. When the stalled one wakes up, the row holds another
     token: <code>signal</code> aborts, <code>fence()</code> throws, and its send never runs.

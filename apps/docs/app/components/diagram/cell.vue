@@ -3,30 +3,28 @@ const props = defineProps<{
   /** "x y width height" */
   box: string
   /**
-   * `solid` holds the task, `raised` is a row that exists, `plain` is outside of it, `empty` never
-   * happens or waits, and `hatched` is a time when nobody knows.
+   * `light` holds the task, `graphite` is there, `well` is a place where nothing is, and `stall` is
+   * a time when nobody knows.
    */
-  tone: 'empty' | 'hatched' | 'plain' | 'raised' | 'solid'
+  tone: 'graphite' | 'light' | 'stall' | 'well'
+  /** Small, over the title. */
+  label?: string
   title?: string
-  note?: string
-  /** At the right end. */
-  meta?: string
+  /** Engraved at the right end. */
+  state?: string
   center?: boolean
-  /** The corners that are round. Rows that touch keep the others square. */
-  round?: 'bottom' | 'left' | 'none' | 'right' | 'top'
+  /** The title is a name from the code. */
+  code?: boolean
+  large?: boolean
+  radius?: number
   /** How many dovetails lock it into the cell above. */
   tails?: number
-  /** The cell below is locked into this one: its text keeps clear of the dovetails. */
+  /** Another cell locks into this one from below. */
   locked?: boolean
-  /** The sides an empty cell shares with another, as "left right". They have no line. */
-  open?: string
 }>()
 
-const RADIUS = 7
-const PADDING = 14
-
-/** Geist Mono at 12px. */
-const LETTER = 7.2
+const PADDING = 15
+const TAIL = 15
 
 const area = computed(() => {
   const [x = 0, y = 0, width = 0, height = 0] = props.box.split(' ').map(Number)
@@ -36,140 +34,131 @@ const area = computed(() => {
 
 const outline = computed(() => {
   const { height, width, x, y } = area.value
-  // A stroke is drawn on the middle of its line.
-  const inset = props.tone === 'solid' ? 0 : 0.5
-  const [left, top, right, bottom] = [x + inset, y + inset, x + width - inset, y + height - inset]
-  const { round } = props
-  const corner = (...sides: string[]) => (!round || sides.includes(round) ? RADIUS : 0)
-  const topLeft = corner('left', 'top')
-  const topRight = corner('right', 'top')
-  const bottomRight = corner('right', 'bottom')
-  const bottomLeft = corner('left', 'bottom')
-  const open = props.open?.split(' ') ?? []
-  const side = (name: string, line: string, to: string) => (open.includes(name) ? `M${to}` : line)
+  const radius = props.radius ?? 9
+  const count = props.tails ?? 0
+  const [right, bottom] = [x + width, y + height]
+  // The corners of a joint are square: the two cells are one piece.
+  const [over, under] = [count ? 1.5 : radius, props.locked ? 1.5 : radius]
+
+  // Each one is wider at its end than at its root, as in the brand mark.
+  const tails = Array.from({ length: count }, (_, index) => {
+    const root = x + (width * (index + 0.5)) / count - 17
+
+    return `H${root}l-7-${TAIL - 2.5}q-1.200-2.500 1.400-2.500h45.200q2.600 0 1.400 2.500l-7 ${TAIL - 2.5}`
+  }).join('')
 
   return [
-    `M${left + topLeft} ${top}`,
-    side('top', `H${right - topRight}`, `${right - topRight} ${top}`),
-    `Q${right} ${top} ${right} ${top + topRight}`,
-    side('right', `V${bottom - bottomRight}`, `${right} ${bottom - bottomRight}`),
-    `Q${right} ${bottom} ${right - bottomRight} ${bottom}`,
-    side('bottom', `H${left + bottomLeft}`, `${left + bottomLeft} ${bottom}`),
-    `Q${left} ${bottom} ${left} ${bottom - bottomLeft}`,
-    side('left', `V${top + topLeft}`, `${left} ${top + topLeft}`),
-    `Q${left} ${top} ${left + topLeft} ${top}`,
+    `M${x + over} ${y}${tails}H${right - over}`,
+    `Q${right} ${y} ${right} ${y + over}V${bottom - under}`,
+    `Q${right} ${bottom} ${right - under} ${bottom}H${x + under}`,
+    `Q${x} ${bottom} ${x} ${bottom - under}V${y + over}`,
+    `Q${x} ${y} ${x + over} ${y}z`,
   ].join('')
 })
 
-const joints = computed(() => {
-  const { width, x, y } = area.value
-  const count = props.tails ?? 0
+const textX = computed(() => {
+  const { width, x } = area.value
 
-  return Array.from({ length: count }, (_, index) => {
-    const middle = x + (width * (index + 0.5)) / count
-
-    // The joint of the brand mark: wider at its end than at its root.
-    return `M${middle - 13} ${y + 0.5}l-5.500-9.500q-.8-1.500 1-1.500h35q1.800 0 1 1.500l-5.500 9.500z`
-  }).join('')
+  return props.center ? x + width / 2 : x + PADDING
 })
 
-const middle = computed(() => area.value.x + area.value.width / 2)
-const centered = computed(() => props.center || props.tone === 'hatched')
-const textX = computed(() => (centered.value ? middle.value : area.value.x + PADDING))
-const line = computed(() => area.value.y + area.value.height / 2 + (props.locked ? 0 : 4))
-const tag = computed(() => (props.title?.length ?? 0) * LETTER + 18)
+const lines = computed(() => {
+  const { height, y } = area.value
+  const middle = y + height / 2 - (props.locked ? 6 : 0)
+  const [above, below] = props.large ? [-11, 14] : [-6, 13]
+
+  return { label: middle + above, title: props.label ? middle + below : middle + 5 }
+})
 </script>
 
 <template>
-  <g class="cell" :class="[tone, { center: centered }]">
+  <g class="cell" :class="[tone, { center, large }]">
     <path class="body" :d="outline" />
-    <DiagramHatch v-if="tone === 'hatched'" :box="box" />
-    <path v-if="tails" class="body joint" :d="joints" />
-    <rect
-      v-if="tone === 'hatched' && title"
-      class="tag"
-      rx="4"
-      :x="middle - tag / 2"
-      :y="line - 15"
-      :width="tag"
-      height="22"
-    />
-    <text v-if="title" class="mono name" :x="textX" :y="note ? line - 9 : line">{{ title }}</text>
-    <text v-if="note" class="small note" :x="textX" :y="line + 10">{{ note }}</text>
-    <text v-if="meta" class="mono note end" :x="area.x + area.width - PADDING" :y="line">
-      {{ meta }}
+    <DiagramHatch v-if="tone === 'stall'" :box="box" />
+    <text v-if="label" class="label" :x="textX" :y="lines.label">{{ label }}</text>
+    <text v-if="title" :class="code ? 'mono code' : 'name'" :x="textX" :y="lines.title">
+      {{ title }}
+    </text>
+    <text v-if="state" class="state end" :x="area.x + area.width - PADDING" :y="lines.title">
+      {{ state }}
     </text>
   </g>
 </template>
 
 <style>
 .doc-diagram .cell {
-  .body {
-    fill: none;
-    stroke: none;
+  .label {
+    font-size: 12.5px;
+    fill: #b2b2b2;
   }
 
-  .name {
-    fill: var(--text);
+  .code {
+    font-size: 12.5px;
+    fill: #f2f2f2;
   }
 
-  .note {
-    fill: #9d9d9d;
+  .state {
+    fill: #b2b2b2;
   }
 
-  &.center :is(.name, .note):not(.end) {
+  &.large .name {
+    font-size: 21px;
+    letter-spacing: -0.035em;
+  }
+
+  &.center :is(.name, .code, .label) {
     text-anchor: middle;
   }
 
-  &.solid {
+  &.light {
     .body {
-      fill: #f3f3f3;
+      fill: url('#diagram-light');
+      filter: url('#diagram-lift');
+    }
+
+    :is(.name, .code) {
+      fill: #111;
+    }
+
+    :is(.label, .state) {
+      fill: #5e5e5e;
+    }
+  }
+
+  &.graphite .body {
+    fill: url('#diagram-graphite');
+    stroke: url('#diagram-graphite-edge');
+    filter: url('#diagram-lift');
+  }
+
+  &.well {
+    .body {
+      fill: #0f0f0f;
+      stroke: url('#diagram-well-edge');
+    }
+
+    :is(.name, .code, .label, .state) {
+      fill: #8a8a8a;
     }
 
     .name {
-      fill: var(--ink);
-    }
-
-    .note {
-      fill: #666;
+      font-weight: 400;
     }
   }
 
-  &.raised .body {
-    fill: #2b2b2b;
-    stroke: #3a3a3a;
-  }
-
-  &.plain .body {
-    stroke: var(--hair-2);
-  }
-
-  &.empty {
+  &.stall {
     .body {
-      stroke: rgba(255, 255, 255, 0.2);
-      stroke-dasharray: 3 3;
+      fill: #272727;
+      stroke: url('#diagram-graphite-edge');
     }
 
-    .name,
-    .note {
-      fill: var(--quiet);
+    /* The hatching stops short of the letters. */
+    text {
+      stroke: #272727;
+      stroke-width: 10px;
+      stroke-linejoin: round;
+      paint-order: stroke;
     }
-  }
-
-  &.hatched .body {
-    fill: #232323;
-  }
-
-  &.hatched .name {
-    fill: #cfcfcf;
-  }
-
-  .joint {
-    stroke: none !important;
-  }
-
-  .tag {
-    fill: var(--panel);
   }
 }
 </style>

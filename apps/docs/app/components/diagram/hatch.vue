@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { box, gap = 7 } = defineProps<{
+const { box, gap = 6 } = defineProps<{
   /** "x y width height" */
   box: string
   /** Between two lines. */
@@ -9,9 +9,14 @@ const { box, gap = 7 } = defineProps<{
 /** The lines lean 55 degrees, as on the landing page. */
 const LEAN = 0.7
 
+/** They end inside of the edge, which can be round. */
+const INSET = 3
+
 // Drawn line by line: a pattern needs an id, and one in a hidden drawing would paint nothing.
 const lines = computed(() => {
-  const [x = 0, y = 0, width = 0, height = 0] = box.split(' ').map(Number)
+  const [left = 0, top = 0, outerWidth = 0, outerHeight = 0] = box.split(' ').map(Number)
+  const [x, y] = [left + INSET, top + INSET]
+  const [width, height] = [outerWidth - 2 * INSET, outerHeight - 2 * INSET]
   const reach = height * LEAN
   const count = Math.ceil((width + reach) / gap)
 
@@ -35,6 +40,7 @@ const lines = computed(() => {
 <style>
 .doc-diagram .hatch {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.36);
+  stroke: rgba(255, 255, 255, 0.17);
+  stroke-linecap: round;
 }
 </style>
