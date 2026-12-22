@@ -9,6 +9,9 @@ export default defineConfig({
         new URL('../core/src/constants.ts', import.meta.url),
       ),
       '@adonis-outbox/core': fileURLToPath(new URL('../core/src/index.ts', import.meta.url)),
+      '@adonis-outbox/drizzle/types': fileURLToPath(
+        new URL('../drizzle/src/types.ts', import.meta.url),
+      ),
       '@adonis-outbox/drizzle': fileURLToPath(new URL('../drizzle/src/index.ts', import.meta.url)),
       '@adonis-outbox/lucid': fileURLToPath(new URL('../lucid/src/index.ts', import.meta.url)),
     },

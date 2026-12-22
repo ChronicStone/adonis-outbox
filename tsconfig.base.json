@@ -12,6 +12,7 @@
     "paths": {
       "@adonis-outbox/core/constants": ["./packages/core/src/constants.ts"],
       "@adonis-outbox/core": ["./packages/core/src/index.ts"],
+      "@adonis-outbox/drizzle/types": ["./packages/drizzle/src/types.ts"],
       "@adonis-outbox/drizzle": ["./packages/drizzle/src/index.ts"],
       "@adonis-outbox/lucid": ["./packages/lucid/src/index.ts"]
     }
