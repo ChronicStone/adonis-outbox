@@ -1,6 +1,7 @@
 {
   "name": "@adonis-outbox/drizzle",
   "version": "0.1.0",
+  "private": true,
   "description": "Drizzle ORM schema, adapter and delivery store for adonis-outbox",
   "keywords": [
     "drizzle",
@@ -35,9 +36,6 @@
       "import": "./build/types.js",
       "default": "./build/types.js"
     }
-  },
-  "publishConfig": {
-    "access": "public"
   },
   "scripts": {
     "typecheck": "tsrs --noEmit",

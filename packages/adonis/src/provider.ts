@@ -14,10 +14,10 @@ import type {
 import { configProvider } from '@adonisjs/core'
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { ApplicationService, EmitterService, LoggerService } from '@adonisjs/core/types'
-import type { AppOutboxWorker } from '../app_outbox_worker.js'
-import { fromApp } from '../from_app.js'
-import { noInboxStore } from '../no_inbox_store.js'
-import type { OutboxConfig, OutboxDriver } from '../types.js'
+import type { AppOutboxWorker } from './app_outbox_worker.js'
+import { fromApp } from './from_app.js'
+import { noInboxStore } from './no_inbox_store.js'
+import type { OutboxConfig, OutboxDriver } from './types.js'
 
 type AnyOutboxConfig = OutboxConfig<any, any, any, any, any>
 
@@ -44,7 +44,7 @@ export default class OutboxProvider {
   register(): void {
     this.#singleton(OutboxService, async () => {
       const [{ AppOutboxService }, { engine }, emitter, logger] = await Promise.all([
-        import('../app_outbox_service.js'),
+        import('./app_outbox_service.js'),
         this.#resolve(),
         this.app.container.make('emitter'),
         this.app.container.make('logger'),
@@ -62,7 +62,7 @@ export default class OutboxProvider {
 
     this.#singleton(OutboxWorker, async () => {
       const [{ AppOutboxWorker: Worker }, { engine, listenUrl }] = await Promise.all([
-        import('../app_outbox_worker.js'),
+        import('./app_outbox_worker.js'),
         this.#resolve(),
       ])
 

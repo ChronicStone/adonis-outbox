@@ -28,7 +28,7 @@ export default defineConfig({
       typeCheck: false,
     },
     rules: {
-      // AdonisJS v7 uses snake_case filenames (outbox_provider.ts, outbox_run.ts) alongside kebab-case
+      // AdonisJS v7 uses snake_case filenames (define_config.ts, outbox_run.ts) alongside kebab-case
       'unicorn/filename-case': ['error', { cases: { kebabCase: true, snakeCase: true } }],
       // AdonisJS @inject() constructors rely on parameter properties
       'typescript/parameter-properties': 'off',
@@ -44,7 +44,7 @@ export default defineConfig({
       {
         files: [
           'packages/*/src/index.ts',
-          'packages/adonis/src/{constants,core,drizzle,lucid,types,otel}.ts',
+          'packages/adonis/src/{core,drizzle,lucid,otel}.ts',
           'packages/adonis/src/commands/main.ts',
         ],
         rules: {

@@ -2,10 +2,10 @@
 
 The engine of [adonis-outbox](https://github.com/ChronicStone/adonis-outbox): a transactional outbox and a background worker on Postgres, without a framework or a database library.
 
-**In an AdonisJS app, install [`adonis-outbox`](https://npmjs.com/package/adonis-outbox) instead.** It contains this package and sets it up. Use this one with [`@adonis-outbox/drizzle`](https://npmjs.com/package/@adonis-outbox/drizzle) or [`@adonis-outbox/lucid`](https://npmjs.com/package/@adonis-outbox/lucid), or to write an adapter of your own.
+It is a private package of this repository, built into [`adonis-outbox`](https://npmjs.com/package/adonis-outbox). Install that one, and import from `adonis-outbox/core`. Use it with `adonis-outbox/drizzle` or `adonis-outbox/lucid`, or to write an adapter of your own.
 
 ```sh
-npm install @adonis-outbox/core
+npm install adonis-outbox
 ```
 
 The in-memory adapter runs without a database, which suits unit tests:
@@ -18,7 +18,7 @@ import {
   OutboxWorker,
   taskDone,
   unchecked,
-} from '@adonis-outbox/core'
+} from 'adonis-outbox/core'
 
 const registry = defineTasks()({
   'invoice.send': {

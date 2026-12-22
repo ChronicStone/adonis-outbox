@@ -28,7 +28,7 @@ export const createApp = async (options: AppOptions = {}): Promise<ApplicationSe
         outbox: options.outbox === null ? undefined : { ...outboxConfig, ...options.outbox },
       },
       rcFileContents: {
-        providers: [() => import('../src/providers/outbox_provider.js')],
+        providers: [() => import('../src/provider.js')],
         commands: [() => import('../src/commands/main.js')],
       },
     })

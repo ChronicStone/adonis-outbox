@@ -1,12 +1,10 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import * as core from '@adonis-outbox/core'
-import * as constants from '@adonis-outbox/core/constants'
 import * as drizzle from '@adonis-outbox/drizzle'
 import * as lucid from '@adonis-outbox/lucid'
 import { describe, expect, test } from 'vite-plus/test'
 import packageJson from '../package.json' with { type: 'json' }
-import * as constantsEntry from '../src/constants.js'
 import * as coreEntry from '../src/core.js'
 import * as drizzleEntry from '../src/drizzle.js'
 import * as index from '../src/index.js'
@@ -29,9 +27,17 @@ describe('package.json', () => {
     expect(new Set(entries)).toStrictEqual(new Set([...built, './build/stubs/main.js']))
     expect(
       Object.values(pack.entry).filter(
-        (file) => !existsSync(new URL(`../${file}`, import.meta.url)),
+        (file) => !existsSync(path.resolve(import.meta.dirname, '..', file)),
       ),
     ).toStrictEqual([])
+  })
+})
+
+describe('the private packages', () => {
+  test('are contained in the build, not installed', () => {
+    const names = Object.keys({ ...packageJson.dependencies, ...packageJson.peerDependencies })
+
+    expect(names.filter((name) => name.startsWith('@adonis-outbox/'))).toStrictEqual([])
   })
 })
 
@@ -69,16 +75,15 @@ describe('entry points', () => {
   })
 
   test('the packages are re-exported whole', () => {
-    expect({ ...constantsEntry }).toStrictEqual({ ...constants })
     expect({ ...coreEntry }).toStrictEqual({ ...core })
     expect({ ...drizzleEntry }).toStrictEqual({ ...drizzle })
     expect({ ...lucidEntry }).toStrictEqual({ ...lucid })
   })
 })
 
-test('services/main gives the singletons of the container', async () => {
+test('service gives the singletons of the container', async () => {
   const app = await createApp()
-  const services = await import('../src/services/main.js')
+  const services = await import('../src/service.js')
 
   await expect(app.container.make('outbox')).resolves.toBe(services.default)
 

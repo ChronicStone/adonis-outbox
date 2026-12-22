@@ -16,7 +16,7 @@
     "typecheck": "vp run @adonis-outbox/core#typecheck && vp run @adonis-outbox/drizzle#typecheck && vp run @adonis-outbox/lucid#typecheck && vp run adonis-outbox#typecheck",
     "test": "vp run @adonis-outbox/core#test && vp run @adonis-outbox/drizzle#test && vp run @adonis-outbox/lucid#test && vp run adonis-outbox#test",
     "build": "vp run @adonis-outbox/core#build && vp run @adonis-outbox/drizzle#build && vp run @adonis-outbox/lucid#build && vp run adonis-outbox#build",
-    "pack:check": "vp run @adonis-outbox/core#pack:check && vp run @adonis-outbox/drizzle#pack:check && vp run @adonis-outbox/lucid#pack:check && vp run adonis-outbox#pack:check",
+    "pack:check": "vp run adonis-outbox#pack:check",
     "prepare": "vp config --no-agent",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
@@ -24,7 +24,7 @@
     "changeset": "changeset",
     "release:status": "changeset status --verbose",
     "release:version": "changeset version && bun install",
-    "release:publish": "node tools/resolve-workspace-ranges.mjs && changeset publish"
+    "release:publish": "node tools/check-publish-version.mjs && changeset publish"
   },
   "devDependencies": {
     "@adonisjs/core": "^7.7.2",

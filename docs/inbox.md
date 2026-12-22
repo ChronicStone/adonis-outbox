@@ -9,7 +9,7 @@ The outbox makes what you send commit with your data. The inbox does the same fo
 ```ts
 // app/controllers/stripe_webhooks_controller.ts
 import type { HttpContext } from '@adonisjs/core/http'
-import { outbox, outboxInbox } from 'adonis-outbox/services/main'
+import { outbox, outboxInbox } from 'adonis-outbox/service'
 import { eq } from 'drizzle-orm'
 import { invoices } from '#database/schema'
 import { db } from '#services/db'
@@ -85,7 +85,7 @@ With Lucid, `trx` goes in the same places:
 ```ts
 import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
-import { outboxInbox } from 'adonis-outbox/services/main'
+import { outboxInbox } from 'adonis-outbox/service'
 import Invoice from '#models/invoice'
 
 const markPaid = async (trx: TransactionClientContract, eventId: string, invoiceId: string) =>
@@ -108,7 +108,7 @@ export const invoicePaid = async (eventId: string, invoiceId: string) =>
 `process` is for work that writes nothing to Postgres, such as clearing a cache:
 
 ```ts
-import { outboxInbox } from 'adonis-outbox/services/main'
+import { outboxInbox } from 'adonis-outbox/service'
 import { cache } from '#services/cache'
 
 export const pricesChanged = async (messageId: string) => {
@@ -144,7 +144,7 @@ export const tasks = defineTasks()({
 ```ts
 // app/tasks/inbox/purge.ts
 import { taskDone } from 'adonis-outbox'
-import { outboxInbox } from 'adonis-outbox/services/main'
+import { outboxInbox } from 'adonis-outbox/service'
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -198,12 +198,12 @@ export default class extends BaseSchema {
 
 ## In your own classes
 
-The container gives the inbox by its class, the same instance as `services/main`. `RegisteredOutboxInbox` knows the transaction of your config:
+The container gives the inbox by its class, the same instance as `adonis-outbox/service`. `RegisteredOutboxInbox` knows the transaction of your config:
 
 ```ts
 import { inject } from '@adonisjs/core'
 import { OutboxInbox } from 'adonis-outbox'
-import type { RegisteredTx } from 'adonis-outbox/types'
+import type { RegisteredTx } from 'adonis-outbox'
 
 @inject()
 export default class PaymentEvents {

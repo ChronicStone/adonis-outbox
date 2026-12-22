@@ -2,7 +2,7 @@
 
 exports[`configure > --driver=drizzle publishes the schema, the config and the tasks > config 1`] = `
 "import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 /**
  * Your Drizzle instance: change this import to where it lives.
  */
@@ -35,7 +35,7 @@ export default outboxConfig
 /**
  * Types the services, the events and the handlers from the config above
  */
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }"
 `;
@@ -79,7 +79,7 @@ export const tasks = defineTasks()({})"
 
 exports[`configure > asks for the driver, and writes a migration for Lucid > config 1`] = `
 "import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 import { tasks } from '#start/tasks'
 
 const outboxConfig = defineConfig({
@@ -107,7 +107,7 @@ export default outboxConfig
 /**
  * Types the services, the events and the handlers from the config above
  */
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }"
 `;
@@ -129,7 +129,7 @@ export default class extends BaseSchema {
 
 exports[`make:task > writes a handler > handler 1`] = `
 "import { taskDone } from 'adonis-outbox'
-import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox/types'
+import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox'
 
 /**
  * Register it in start/tasks.ts:

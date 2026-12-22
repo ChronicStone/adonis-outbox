@@ -5,8 +5,14 @@ on:
     branches:
       - main
 
+# Two release runs must not publish at the same time.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
+  # npm Trusted Publishing: npm exchanges this token for a short-lived one, so there is no secret.
   id-token: write
   pull-requests: write
 
@@ -64,5 +70,4 @@ jobs:
           github-token: ${{ secrets.RELEASE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: 'true'

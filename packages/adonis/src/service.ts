@@ -5,7 +5,7 @@ import type {
   RegisteredOutboxOverview,
   RegisteredOutboxService,
   RegisteredOutboxWorker,
-} from '../types.js'
+} from './types.js'
 
 // The container only gives them once the application has booted, after this module has loaded.
 /* oxlint-disable import/no-mutable-exports -- live bindings, as every AdonisJS service exports. */

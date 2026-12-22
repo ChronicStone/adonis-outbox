@@ -1,40 +1,63 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite-plus'
 
+const source = (file: string): string => fileURLToPath(new URL(`../${file}`, import.meta.url))
+
+/**
+ * The private packages this one contains, by their sources. The first match wins, and
+ * `@adonis-outbox/core` also matches its subpaths.
+ */
+const internalPackages = {
+  '@adonis-outbox/core/constants': source('core/src/constants.ts'),
+  '@adonis-outbox/core': source('core/src/index.ts'),
+  '@adonis-outbox/drizzle/types': source('drizzle/src/types.ts'),
+  '@adonis-outbox/drizzle': source('drizzle/src/index.ts'),
+  '@adonis-outbox/lucid': source('lucid/src/index.ts'),
+}
+
 export default defineConfig({
   test: {
-    // The first match wins, and `@adonis-outbox/core` also matches its subpaths.
-    alias: {
-      '@adonis-outbox/core/constants': fileURLToPath(
-        new URL('../core/src/constants.ts', import.meta.url),
-      ),
-      '@adonis-outbox/core': fileURLToPath(new URL('../core/src/index.ts', import.meta.url)),
-      '@adonis-outbox/drizzle/types': fileURLToPath(
-        new URL('../drizzle/src/types.ts', import.meta.url),
-      ),
-      '@adonis-outbox/drizzle': fileURLToPath(new URL('../drizzle/src/index.ts', import.meta.url)),
-      '@adonis-outbox/lucid': fileURLToPath(new URL('../lucid/src/index.ts', import.meta.url)),
-    },
+    alias: internalPackages,
     include: ['tests/**/*.test.ts'],
   },
   pack: {
+    alias: internalPackages,
     clean: true,
-    // Fail the build when code or types from node_modules would be copied into the package.
-    deps: { onlyBundle: [] },
+    deps: {
+      // Fail the build when code or types from node_modules would be copied into the package.
+      onlyBundle: [],
+      // Fail it too when the build imports anything else, such as a private package.
+      onlyImport: [
+        '@adonisjs/core',
+        '@opentelemetry/api',
+        '@standard-schema/spec',
+        'drizzle-orm',
+        'knex',
+        'pg',
+      ],
+    },
     // `stubsRoot` is the folder of `build/stubs/main.js`.
     copy: [{ from: 'stubs/**/*.stub', to: 'build/stubs', flatten: false }],
-    dts: true,
+    dts: {
+      compilerOptions: {
+        // Without these, TypeScript reads the builds of the private packages, and starts a new program
+        // for each of their source files until it runs out of memory.
+        paths: Object.fromEntries(
+          Object.entries(internalPackages).map(([name, file]) => [name, [file]]),
+        ),
+      },
+    },
     // Each key is the path a subpath export of package.json reads in `build`.
     entry: {
       index: './src/index.ts',
-      constants: './src/constants.ts',
+      // The module itself, not a re-export of it: a browser bundle then loads one file, without imports.
+      constants: internalPackages['@adonis-outbox/core/constants'],
       core: './src/core.ts',
       drizzle: './src/drizzle.ts',
       lucid: './src/lucid.ts',
-      types: './src/types.ts',
       otel: './src/otel.ts',
-      'providers/outbox_provider': './src/providers/outbox_provider.ts',
-      'services/main': './src/services/main.ts',
+      provider: './src/provider.ts',
+      service: './src/service.ts',
       'commands/main': './src/commands/main.ts',
       'commands/make_task': './src/commands/make_task.ts',
       'commands/outbox_reclaim': './src/commands/outbox_reclaim.ts',
@@ -50,7 +73,8 @@ export default defineConfig({
     target: 'esnext',
     treeshake: false,
     // One file per module: `stubs/main.js` finds the stubs beside itself, and applications augment
-    // the `OutboxRegistry` that `types.d.ts` declares.
+    // the `OutboxRegistry` that `index.d.ts` declares. The entry points also share the modules of the
+    // private packages, so an `OutboxError` is the same class in all of them.
     root: './src',
     unbundle: true,
   },

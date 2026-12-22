@@ -54,7 +54,7 @@ The provider emits these on the AdonisJS emitter:
 ```ts
 import emitter from '@adonisjs/core/services/emitter'
 import logger from '@adonisjs/core/services/logger'
-import type {} from 'adonis-outbox/types'
+import type {} from 'adonis-outbox'
 
 emitter.on('outbox:exhausted', ({ outcome, task }) => {
   logger.error(
@@ -73,7 +73,7 @@ Use a hook instead of an event when the reaction must commit with the task. `onS
 ```ts
 // config/outbox.ts
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 import { alerts } from '#database/alerts'
 import { outboxSchema } from '#database/outbox_schema'
 import { publishAlert } from '#services/alerts'
@@ -106,7 +106,7 @@ const outboxConfig = defineConfig({
 
 export default outboxConfig
 
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }
 ```
@@ -139,7 +139,7 @@ A polling step or a `LISTEN` connection that keeps failing is logged once when i
 ```ts
 import { trace } from '@opentelemetry/api'
 import type { InferOutboxTaskRow } from 'adonis-outbox/drizzle'
-import type { OutboxTelemetry } from 'adonis-outbox/types'
+import type { OutboxTelemetry } from 'adonis-outbox'
 import type { outboxSchema } from '#database/outbox_schema'
 
 export const spans: Partial<OutboxTelemetry<InferOutboxTaskRow<typeof outboxSchema>>> = {
@@ -163,7 +163,7 @@ Written straight in `defineConfig`, `telemetry` needs no type at all.
 ```ts
 // app/services/outbox_telemetry.ts
 import { trace } from '@opentelemetry/api'
-import type { OutboxTelemetry } from 'adonis-outbox/types'
+import type { OutboxTelemetry } from 'adonis-outbox'
 import { createLogger, log } from 'evlog'
 
 export const outboxTelemetry: Partial<OutboxTelemetry> = {
@@ -194,7 +194,7 @@ A worker samples the queue only when `reportBacklog` is given:
 
 ```ts
 import { metrics } from '@opentelemetry/api'
-import type { OutboxTelemetry, TaskBacklogPoint } from 'adonis-outbox/types'
+import type { OutboxTelemetry, TaskBacklogPoint } from 'adonis-outbox'
 
 let backlog: TaskBacklogPoint[] = []
 
@@ -236,7 +236,7 @@ The engine publishes on `node:diagnostics_channel` tracing channels, which cost 
 
 ```ts
 import { tracingChannel } from 'node:diagnostics_channel'
-import type { TaskExecuteMessage } from 'adonis-outbox/types'
+import type { TaskExecuteMessage } from 'adonis-outbox'
 
 const ignore = () => {}
 
@@ -256,7 +256,7 @@ tracingChannel<TaskExecuteMessage>('adonis_outbox.task.execute').subscribe({
 `outboxOverview.overview()` returns everything a status page needs: totals, one line per kind, open failures with how many times in a row each failed, clocks with their next run, and attempts per hour and per day.
 
 ```ts
-import { outboxOverview } from 'adonis-outbox/services/main'
+import { outboxOverview } from 'adonis-outbox/service'
 
 const { clocks, failures, kinds, totals } = await outboxOverview.overview({
   timeZone: 'Europe/Paris',

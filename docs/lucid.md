@@ -58,7 +58,7 @@ export default class extends BaseSchema {
 ```ts
 // config/outbox.ts
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 import { outboxOptions } from '#database/outbox_options'
 import env from '#start/env'
 import { tasks } from '#start/tasks'
@@ -75,7 +75,7 @@ const outboxConfig = defineConfig({
 
 export default outboxConfig
 
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }
 ```
@@ -107,7 +107,7 @@ The driver also takes:
 // app/services/create_invoice.ts
 import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 import Invoice from '#models/invoice'
 
 const recordSend = async (trx: TransactionClientContract, invoice: Invoice, userId: string) =>

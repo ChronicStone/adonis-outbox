@@ -68,7 +68,7 @@ node ace make:task invoice/send
 // app/tasks/invoice/send.ts
 import { inject } from '@adonisjs/core'
 import { taskDone } from 'adonis-outbox'
-import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox/types'
+import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox'
 import InvoiceMailer from '#services/invoice_mailer'
 
 @inject()
@@ -107,7 +107,7 @@ With Drizzle:
 
 ```ts
 // app/services/create_invoice.ts
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 import { invoices } from '#database/schema'
 import { db } from '#services/db'
 
@@ -147,7 +147,7 @@ A worker looks for new tasks once a second. To start them as soon as the transac
 ```ts
 // config/outbox.ts
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
 import { features } from '#services/features'
@@ -163,7 +163,7 @@ const outboxConfig = defineConfig({
 
 export default outboxConfig
 
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }
 ```
@@ -209,7 +209,7 @@ export const examples = defineTasks()({
 `processDue()` runs the due tasks one after the other and returns how many ran, without starting a worker:
 
 ```ts
-import { outboxWorker } from 'adonis-outbox/services/main'
+import { outboxWorker } from 'adonis-outbox/service'
 
 const ran = await outboxWorker.processDue()
 ```

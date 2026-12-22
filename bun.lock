@@ -29,6 +29,9 @@
       "name": "adonis-outbox",
       "version": "0.1.0",
       "dependencies": {
+        "@standard-schema/spec": "^1.0.0",
+      },
+      "devDependencies": {
         "@adonis-outbox/core": "workspace:*",
         "@adonis-outbox/drizzle": "workspace:*",
         "@adonis-outbox/lucid": "workspace:*",

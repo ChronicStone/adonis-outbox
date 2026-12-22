@@ -9,7 +9,7 @@ A lane is a named worker profile in `config/outbox.ts`:
 ```ts
 // config/outbox.ts
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
 import { tasks } from '#start/tasks'
@@ -25,7 +25,7 @@ const outboxConfig = defineConfig({
 
 export default outboxConfig
 
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }
 ```
@@ -71,7 +71,7 @@ So a `main` worker puts a build back in the queue when the builder crashed, and 
 Tasks with the same `serialKey` never run at the same time, on any worker. A partial unique index enforces it, so it holds even when two workers claim at the same instant. When one of them ends, its worker looks for the next one at once, without waiting for the next poll.
 
 ```ts
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 
 export const rebuildSite = async (siteId: string, userId: string) =>
   outbox.recordStandalone({
@@ -130,8 +130,8 @@ The engine never deletes tasks by itself. This handler keeps 30 days of finished
 ```ts
 // app/tasks/outbox/purge.ts
 import { taskDone } from 'adonis-outbox'
-import outbox from 'adonis-outbox/services/main'
-import type { TaskHandlerOf } from 'adonis-outbox/types'
+import type { TaskHandlerOf } from 'adonis-outbox'
+import outbox from 'adonis-outbox/service'
 
 export default class PurgeOutbox implements TaskHandlerOf<'outbox.purge'> {
   async run() {

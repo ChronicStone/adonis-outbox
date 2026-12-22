@@ -27,8 +27,7 @@ import type {
   TaskRecordInputFor,
 } from '@adonis-outbox/core'
 import type { ApplicationService, ConfigProvider } from '@adonisjs/core/types'
-
-export type * from '@adonis-outbox/core'
+import type { OutboxRegistry } from './index.js'
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -125,19 +124,6 @@ export interface OutboxConfig<
 // ---------------------------------------------------------------------------
 // The application's own types
 // ---------------------------------------------------------------------------
-
-/**
- * The outbox of this application. `config/outbox.ts` fills it in, and everything the container
- * hands out is then typed by it:
- *
- * ```ts
- * declare module 'adonis-outbox/types' {
- *   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
- * }
- * ```
- */
-// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type -- only declaration merging can fill it in.
-export interface OutboxRegistry {}
 
 /** The types a configuration was built with. */
 export type InferOutboxConfig<TConfig extends { readonly '~types'?: object }> = NonNullable<

@@ -79,7 +79,7 @@ describe('configure', () => {
     await expect(project.read('package.json')).resolves.toContain('"#tasks/*": "./app/tasks/*.js"')
 
     expect(project.rcFile).toStrictEqual([
-      'provider adonis-outbox/outbox_provider',
+      'provider adonis-outbox/provider',
       'command adonis-outbox/commands',
     ])
   })

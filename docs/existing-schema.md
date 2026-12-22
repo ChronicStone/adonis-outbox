@@ -19,7 +19,7 @@ import { defineConfig } from '@adonisjs/core/app'
 
 export default defineConfig({
   commands: [() => import('adonis-outbox/commands')],
-  providers: [() => import('adonis-outbox/outbox_provider')],
+  providers: [() => import('adonis-outbox/provider')],
 })
 ```
 
@@ -144,7 +144,7 @@ export const tasks = defineTasks<
 ```ts
 // config/outbox.ts
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig, SwitchProvider } from 'adonis-outbox/types'
+import type { InferOutboxConfig, SwitchProvider } from 'adonis-outbox'
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
 import FeatureFlags from '#services/feature_flags'
@@ -178,7 +178,7 @@ const outboxConfig = defineConfig({
 
 export default outboxConfig
 
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }
 ```
@@ -217,7 +217,7 @@ import type {
   RegisteredTaskRow,
   RegisteredTasks,
   RegisteredTx,
-} from 'adonis-outbox/types'
+} from 'adonis-outbox'
 
 @inject()
 export default class InvoiceService {
@@ -249,7 +249,7 @@ export default class InvoiceService {
 A kind with a `serialKey` runs one task at a time. That is right for daily work, and slow for a backfill of thousands. `serialKey: null` takes the tasks of the backfill out of the line:
 
 ```ts
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 
 export const indexEverySite = async (siteIds: string[]) =>
   outbox.recordMany(

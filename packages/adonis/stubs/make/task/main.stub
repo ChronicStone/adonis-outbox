@@ -6,7 +6,7 @@
   exports({ to: app.makePath('app/tasks', entity.path, taskFileName + '.ts') })
 }}}
 import { taskDone } from 'adonis-outbox'
-import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox/types'
+import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox'
 
 /**
  * Register it in start/tasks.ts:

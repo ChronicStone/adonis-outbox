@@ -1,6 +1,7 @@
 {
   "name": "@adonis-outbox/core",
   "version": "0.1.0",
+  "private": true,
   "description": "Framework-agnostic Postgres transactional outbox and fenced background task engine",
   "keywords": [
     "background-jobs",
@@ -35,9 +36,6 @@
       "import": "./build/constants.js",
       "default": "./build/constants.js"
     }
-  },
-  "publishConfig": {
-    "access": "public"
   },
   "scripts": {
     "typecheck": "tsrs --noEmit",

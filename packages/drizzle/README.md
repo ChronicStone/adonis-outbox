@@ -2,15 +2,15 @@
 
 The Drizzle schema, adapter, delivery store and inbox store of [adonis-outbox](https://github.com/ChronicStone/adonis-outbox), a transactional outbox and background worker on Postgres.
 
-**In an AdonisJS app, install [`adonis-outbox`](https://npmjs.com/package/adonis-outbox) instead** and import from `adonis-outbox/drizzle`.
+It is a private package of this repository, built into [`adonis-outbox`](https://npmjs.com/package/adonis-outbox). Install that one, and import from `adonis-outbox/drizzle`.
 
 ```sh
-npm install @adonis-outbox/core @adonis-outbox/drizzle drizzle-orm pg
+npm install adonis-outbox drizzle-orm pg
 ```
 
 ```ts
-import { defineTasks, OutboxService, OutboxWorker, taskDone } from '@adonis-outbox/core'
-import { createDrizzleAdapter, createOutboxSchema } from '@adonis-outbox/drizzle'
+import { defineTasks, OutboxService, OutboxWorker, taskDone } from 'adonis-outbox/core'
+import { createDrizzleAdapter, createOutboxSchema } from 'adonis-outbox/drizzle'
 import { drizzle } from 'drizzle-orm/node-postgres'
 
 const db = drizzle(process.env.DATABASE_URL ?? '')
@@ -31,7 +31,7 @@ export const outbox = new OutboxService({ registry, adapter })
 export const worker = new OutboxWorker({ registry, adapter })
 ```
 
-`@adonis-outbox/drizzle/types` holds the types that do not need `drizzle-orm` to be installed.
+Inside this repository, `@adonis-outbox/drizzle/types` holds the types that do not need `drizzle-orm`: the root of `adonis-outbox` only uses those.
 
 - [Use it with Drizzle](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/drizzle.md)
 - [Inbox](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/inbox.md), for webhooks and messages that arrive twice

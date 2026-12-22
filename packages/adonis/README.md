@@ -73,7 +73,7 @@ export const tasks = defineTasks<'mailer'>()({
 ```ts
 // config/outbox.ts
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
 import { features } from '#services/features'
@@ -92,7 +92,7 @@ const outboxConfig = defineConfig({
 export default outboxConfig
 
 // Types the services, the events and the handlers from the config above.
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }
 ```
@@ -122,7 +122,7 @@ With a `listenUrl`, each worker holds one `LISTEN` connection, named `adonis-out
 
 ```ts
 // app/services/create_invoice.ts
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 import { invoices } from '#database/schema'
 import { db } from '#services/db'
 
@@ -146,9 +146,9 @@ export const createInvoice = async (draft: typeof invoices.$inferInsert, user: {
 
 TypeScript refuses `db` in place of `tx`. If a cast lets it through, `recordIn`, and `record`, `recordMany` or `release` with a `tx`, throw `E_OUTBOX_TRANSACTION_REQUIRED` before any SQL runs.
 
-`OutboxRecordInput<'invoice.send'>`, from `adonis-outbox/types`, is the type of what `record` takes for a kind, for a function of yours that builds one.
+`OutboxRecordInput<'invoice.send'>`, from `adonis-outbox`, is the type of what `record` takes for a kind, for a function of yours that builds one.
 
-The container also gives the outbox by its class, the same instance as `services/main`. In a test, `app.container.swap(OutboxService, ...)` changes what the container injects from then on. It does not change `services/main`, which is resolved once when the app boots, so inject the class in the code you want to test with a fake.
+The container also gives the outbox by its class, the same instance as `adonis-outbox/service`. In a test, `app.container.swap(OutboxService, ...)` changes what the container injects from then on. It does not change `adonis-outbox/service`, which is resolved once when the app boots, so inject the class in the code you want to test with a fake.
 
 ```ts
 import { inject } from '@adonisjs/core'
@@ -164,13 +164,13 @@ export default class TaskOperations {
 }
 ```
 
-`OutboxWorker`, `OutboxFence`, `OutboxOverview` and `OutboxInbox` work the same way. A class written alone does not know your kinds: to record with it, write `OutboxService<RegisteredTasks, RegisteredTaskRow, RegisteredTx, RegisteredExtraInput>`, all from `adonis-outbox/types`.
+`OutboxWorker`, `OutboxFence`, `OutboxOverview` and `OutboxInbox` work the same way. A class written alone does not know your kinds: to record with it, write `OutboxService<RegisteredTasks, RegisteredTaskRow, RegisteredTx, RegisteredExtraInput>`, all from `adonis-outbox`.
 
 ## Handle a webhook once
 
 ```ts
 // app/services/stripe_events.ts
-import { outbox, outboxInbox } from 'adonis-outbox/services/main'
+import { outbox, outboxInbox } from 'adonis-outbox/service'
 import { eq } from 'drizzle-orm'
 import { invoices } from '#database/schema'
 import { db } from '#services/db'
@@ -203,7 +203,7 @@ The id of the event commits with the invoice and the task. A second delivery wai
 // app/tasks/invoice/send.ts
 import { inject } from '@adonisjs/core'
 import { taskDone } from 'adonis-outbox'
-import type { OutboxTaskOf, RegisteredTx, TaskHandlerOf, TaskRunContext } from 'adonis-outbox/types'
+import type { OutboxTaskOf, RegisteredTx, TaskHandlerOf, TaskRunContext } from 'adonis-outbox'
 import { eq } from 'drizzle-orm'
 import { invoices } from '#database/schema'
 import { db } from '#services/db'
@@ -284,20 +284,19 @@ A handler can run more than once, for example when a worker dies after its work 
 
 ## Entry points
 
-| Import                          | What it holds                                                                                         |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `adonis-outbox`                 | `defineConfig`, `drivers`, `lazyHandler`, and everything in `core`                                    |
-| `adonis-outbox/core`            | The engine, without AdonisJS or a database library                                                    |
-| `adonis-outbox/constants`       | States, outcomes, codes and default options. Imports nothing: safe in a browser                       |
-| `adonis-outbox/drizzle`         | `createOutboxSchema`, `createDrizzleAdapter`, `createDrizzleDeliveryStore`, `createDrizzleInboxStore` |
-| `adonis-outbox/lucid`           | `createOutboxTables`, `createLucidAdapter`, `createLucidDeliveryStore`, `createLucidInboxStore`       |
-| `adonis-outbox/services/main`   | `outbox` (the default export), `outboxWorker`, `outboxFence`, `outboxOverview`, `outboxInbox`         |
-| `adonis-outbox/types`           | `OutboxRegistry`, `TaskHandlerOf`, `OutboxTaskOf`, `OutboxRecordInput`, and every other type          |
-| `adonis-outbox/outbox_provider` | The service provider, for `adonisrc.ts`                                                               |
-| `adonis-outbox/commands`        | `outbox:run`, `outbox:status`, `outbox:reclaim`, `make:task`, for `adonisrc.ts`                       |
-| `adonis-outbox/otel`            | `OutboxInstrumentation`, for the OpenTelemetry SDK                                                    |
+| Import                    | What it holds                                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `adonis-outbox`           | `defineConfig`, `drivers`, `lazyHandler`, `OutboxRegistry`, `TaskHandlerOf`, `OutboxTaskOf`, `OutboxRecordInput`, and everything in `core` |
+| `adonis-outbox/core`      | The engine, without AdonisJS or a database library                                                                                         |
+| `adonis-outbox/constants` | States, outcomes, codes and default options. Imports nothing: safe in a browser                                                            |
+| `adonis-outbox/drizzle`   | `createOutboxSchema`, `createDrizzleAdapter`, `createDrizzleDeliveryStore`, `createDrizzleInboxStore`                                      |
+| `adonis-outbox/lucid`     | `createOutboxTables`, `createLucidAdapter`, `createLucidDeliveryStore`, `createLucidInboxStore`                                            |
+| `adonis-outbox/service`   | `outbox` (the default export), `outboxWorker`, `outboxFence`, `outboxOverview`, `outboxInbox`                                              |
+| `adonis-outbox/provider`  | The service provider, for `adonisrc.ts`                                                                                                    |
+| `adonis-outbox/commands`  | `outbox:run`, `outbox:status`, `outbox:reclaim`, `make:task`, for `adonisrc.ts`                                                            |
+| `adonis-outbox/otel`      | `OutboxInstrumentation`, for the OpenTelemetry SDK                                                                                         |
 
-`@adonis-outbox/core`, `@adonis-outbox/drizzle` and `@adonis-outbox/lucid` are also published on their own, for apps that do not use AdonisJS.
+They all come with `adonis-outbox`: there is nothing else to install. Without AdonisJS, import from `adonis-outbox/core` and `adonis-outbox/drizzle` or `adonis-outbox/lucid`.
 
 ## Methods
 

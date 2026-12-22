@@ -2,7 +2,7 @@
   exports({ to: app.configPath('outbox.ts') })
 }}}
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 {{#if driver === 'drizzle'}}
 /**
  * Your Drizzle instance: change this import to where it lives.
@@ -41,6 +41,6 @@ export default outboxConfig
 /**
  * Types the services, the events and the handlers from the config above
  */
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }

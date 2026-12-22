@@ -7,16 +7,14 @@
     }
   ],
   "commit": false,
-  "fixed": [
-    ["adonis-outbox", "@adonis-outbox/core", "@adonis-outbox/drizzle", "@adonis-outbox/lucid"]
-  ],
+  "fixed": [],
   "linked": [],
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
   "ignore": [],
   "privatePackages": {
-    "version": true,
+    "version": false,
     "tag": false
   }
 }

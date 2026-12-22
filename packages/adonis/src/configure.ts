@@ -44,6 +44,6 @@ export const configure = async (command: Configure): Promise<void> => {
   // `make:task` writes there. The first releases of AdonisJS v7 cannot add an alias.
   await codemods.addImportAlias?.('#tasks/*', './app/tasks/*.js')
   await codemods.updateRcFile((rcFile: RcFileEditor) => {
-    rcFile.addProvider('adonis-outbox/outbox_provider').addCommand('adonis-outbox/commands')
+    rcFile.addProvider('adonis-outbox/provider').addCommand('adonis-outbox/commands')
   })
 }

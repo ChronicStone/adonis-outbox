@@ -81,7 +81,7 @@ export const invoiceEmailRunner = new DeliveryRunner({
 ```ts
 // app/tasks/invoice/send.ts
 import { deliveryTaskOutcome } from 'adonis-outbox'
-import type { OutboxTaskOf, RegisteredTx, TaskHandlerOf, TaskRunContext } from 'adonis-outbox/types'
+import type { OutboxTaskOf, RegisteredTx, TaskHandlerOf, TaskRunContext } from 'adonis-outbox'
 import { eq } from 'drizzle-orm'
 import { invoiceEmails } from '#database/invoice_emails'
 import { invoices } from '#database/schema'
@@ -163,7 +163,7 @@ A run ends early when its claim expires or its task is stopped. The messages it 
 An uncertain delivery needs a person. They check with the provider, then either ignore the task or requeue it:
 
 ```ts
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 
 export const sendAgain = async (taskId: string, operatorId: string) =>
   outbox.requeue({ taskId, actorId: operatorId, reason: 'The provider never received it' })
@@ -211,7 +211,7 @@ A runner made with `new DeliveryRunner` does not read `config/outbox.ts`. `outbo
 // app/services/reminders.ts
 import { DELIVERY_STATUSES } from 'adonis-outbox'
 import { createDrizzleDeliveryStore } from 'adonis-outbox/drizzle'
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 import { invoiceEmails } from '#database/invoice_emails'
 import { db } from '#services/db'
 
@@ -237,7 +237,7 @@ export const reminderRunner = outbox.createDeliveryRunner({
 
 ```ts
 import { untaskedDelivery } from 'adonis-outbox/drizzle'
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 import { invoiceEmails } from '#database/invoice_emails'
 import { tasks } from '#database/outbox_schema'
 import { db } from '#services/db'

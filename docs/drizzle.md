@@ -75,7 +75,7 @@ Three types read the extra columns of a schema: `InferOutboxExtraColumns<typeof 
 ```ts
 // config/outbox.ts
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig } from 'adonis-outbox/types'
+import type { InferOutboxConfig } from 'adonis-outbox'
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
 import env from '#start/env'
@@ -93,7 +93,7 @@ const outboxConfig = defineConfig({
 
 export default outboxConfig
 
-declare module 'adonis-outbox/types' {
+declare module 'adonis-outbox' {
   interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
 }
 ```
@@ -107,7 +107,7 @@ declare module 'adonis-outbox/types' {
 Extra columns are typed everywhere: `recordIn` accepts them, handlers read them on `task`, and `release` filters on them.
 
 ```ts
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 import { db } from '#services/db'
 
 export const creditAdded = async (accountId: string, userId: string) =>
@@ -135,7 +135,7 @@ Work can exist without its task: rows imported by hand, or written before the ta
 
 ```ts
 import { withoutOpenTask } from 'adonis-outbox/drizzle'
-import outbox from 'adonis-outbox/services/main'
+import outbox from 'adonis-outbox/service'
 import { and, eq, sql } from 'drizzle-orm'
 import { tasks } from '#database/outbox_schema'
 import { invoices } from '#database/schema'

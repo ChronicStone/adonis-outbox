@@ -2,15 +2,15 @@
 
 The Lucid and Knex adapter, migrations, delivery store and inbox store of [adonis-outbox](https://github.com/ChronicStone/adonis-outbox), a transactional outbox and background worker on Postgres.
 
-**In an AdonisJS app, install [`adonis-outbox`](https://npmjs.com/package/adonis-outbox) instead** and import from `adonis-outbox/lucid`.
+It is a private package of this repository, built into [`adonis-outbox`](https://npmjs.com/package/adonis-outbox). Install that one, and import from `adonis-outbox/lucid`.
 
 ```sh
-npm install @adonis-outbox/core @adonis-outbox/lucid knex pg
+npm install adonis-outbox knex pg
 ```
 
 ```ts
-import { defineTasks, OutboxService, OutboxWorker, taskDone } from '@adonis-outbox/core'
-import { createLucidAdapter, createOutboxTables } from '@adonis-outbox/lucid'
+import { defineTasks, OutboxService, OutboxWorker, taskDone } from 'adonis-outbox/core'
+import { createLucidAdapter, createOutboxTables } from 'adonis-outbox/lucid'
 import knex from 'knex'
 
 const db = knex({ client: 'pg', connection: process.env.DATABASE_URL })

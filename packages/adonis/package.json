@@ -51,15 +51,15 @@
       "import": "./build/lucid.js",
       "default": "./build/lucid.js"
     },
-    "./outbox_provider": {
-      "types": "./build/providers/outbox_provider.d.ts",
-      "import": "./build/providers/outbox_provider.js",
-      "default": "./build/providers/outbox_provider.js"
+    "./provider": {
+      "types": "./build/provider.d.ts",
+      "import": "./build/provider.js",
+      "default": "./build/provider.js"
     },
-    "./services/main": {
-      "types": "./build/services/main.d.ts",
-      "import": "./build/services/main.js",
-      "default": "./build/services/main.js"
+    "./service": {
+      "types": "./build/service.d.ts",
+      "import": "./build/service.js",
+      "default": "./build/service.js"
     },
     "./commands": {
       "types": "./build/commands/main.d.ts",
@@ -70,11 +70,6 @@
       "types": "./build/commands/*.d.ts",
       "import": "./build/commands/*.js",
       "default": "./build/commands/*.js"
-    },
-    "./types": {
-      "types": "./build/types.d.ts",
-      "import": "./build/types.js",
-      "default": "./build/types.js"
     },
     "./otel": {
       "types": "./build/otel.d.ts",
@@ -93,6 +88,9 @@
     "pack:check": "npm pack --dry-run"
   },
   "dependencies": {
+    "@standard-schema/spec": "^1.0.0"
+  },
+  "devDependencies": {
     "@adonis-outbox/core": "workspace:*",
     "@adonis-outbox/drizzle": "workspace:*",
     "@adonis-outbox/lucid": "workspace:*"

@@ -23,11 +23,13 @@ adonis-outbox/
 │   ├── core/        # @adonis-outbox/core    — Framework-agnostic Postgres outbox engine
 │   ├── drizzle/     # @adonis-outbox/drizzle — Extensible Drizzle ORM schema, adapter, DeliveryStore & InboxStore
 │   ├── lucid/       # @adonis-outbox/lucid   — AdonisJS Lucid / Knex adapter, DDL, DeliveryStore & InboxStore
-│   └── adonis/      # adonis-outbox          — Umbrella package + native AdonisJS v7 provider & Ace commands
+│   └── adonis/      # adonis-outbox          — The published package: the three above + native AdonisJS v7 provider & Ace commands
 ├── docs/            # Guides (getting started, Drizzle, Lucid, DeliveryRunner, inbox, worker lanes, observability, existing tables)
 ├── playground/      # Runnable end-to-end example
 └── rfcs/            # Architecture RFCs
 ```
+
+Only `adonis-outbox` is published to npm. `core`, `drizzle` and `lucid` are private workspace packages (`"private": true`): they keep the boundaries and their own tests, and the build of `adonis-outbox` contains them.
 
 ### Dependency Direction
 
@@ -39,8 +41,8 @@ flowchart TD
   core["@adonis-outbox/core (packages/core)"]
 
   adonis --> core
-  adonis -. optional peer .-> drizzle
-  adonis -. optional peer .-> lucid
+  adonis --> drizzle
+  adonis --> lucid
   drizzle --> core
   lucid --> core
 ```
@@ -48,13 +50,14 @@ flowchart TD
 - **`@adonis-outbox/core`** has zero dependency on Drizzle, Lucid, Knex, or AdonisJS. It depends only on types-only `@standard-schema/spec`, standard Node APIs (`node:crypto`, `node:net`, `node:timers/promises`, `node:diagnostics_channel`), and an optional `pg` peer (for `LISTEN`/`NOTIFY`).
 - **`@adonis-outbox/drizzle`** depends on `@adonis-outbox/core` and `drizzle-orm` (peer) + `pg` (peer). `@adonis-outbox/drizzle/types` holds the public types that do not import `drizzle-orm`. The root of `adonis-outbox` only uses those, so an application on Lucid type-checks without `drizzle-orm`, even with `skipLibCheck: false`.
 - **`@adonis-outbox/lucid`** depends on `@adonis-outbox/core` and `knex` / `@adonisjs/lucid` (optional peers).
-- **`adonis-outbox`** is the primary AdonisJS v7 entry point and umbrella package (`bun add adonis-outbox` / `node ace add adonis-outbox`): it depends on `@adonis-outbox/core`, `@adonis-outbox/drizzle`, and `@adonis-outbox/lucid` (all locked in lockstep via Changesets `fixed`), exposes official AdonisJS v7 entrypoints (`./constants`, `./outbox_provider`, `./services/main`, `./commands`, `./types`, `./otel`, `configure.ts` + `stubs/`), and re-exports `./core`, `./drizzle`, and `./lucid` subpaths with zero extra installs.
+- **`adonis-outbox`** is the only package to install (`bun add adonis-outbox` / `node ace add adonis-outbox`), and the AdonisJS v7 entry point. The three others are its `devDependencies`, and its build contains them: nothing in `build` imports `@adonis-outbox/*`. Its only dependency is the types-only `@standard-schema/spec`, and AdonisJS, Lucid, Knex, Drizzle, `pg` and OpenTelemetry are optional peers. It exposes official AdonisJS v7 entrypoints (`./constants`, `./provider`, `./service`, `./commands`, `./otel`, `configure.ts` + `stubs/`), and the `./core`, `./drizzle`, and `./lucid` subpaths.
+- **The build of `adonis-outbox`** keeps one file per module, shared by every subpath, so an `OutboxError` thrown by `adonis-outbox/lucid` is an `instanceof` the one of `adonis-outbox/core`. Only the declarations behind `adonis-outbox/drizzle` import `drizzle-orm`.
 
 ## 3. Core Engine Contract (`@adonis-outbox/core`)
 
 ### 3.1 States, Outcomes, and Constants
 
-`constants.ts` imports nothing. It is published as `@adonis-outbox/core/constants` and `adonis-outbox/constants`, so a browser bundle can use it without the `node:` modules of the engine.
+`constants.ts` imports nothing. It is published as `adonis-outbox/constants`, so a browser bundle can use it without the `node:` modules of the engine.
 
 - **`TASK_STATES`**: `QUEUED`, `RUNNING`, `DONE`, `SKIPPED`, `FAILED`, `CANCELLED`.
 - **`TASK_ATTEMPT_OUTCOMES`**: `DONE`, `AGAIN`, `RETRY`, `WAIT`, `SKIP`, `FAIL`, `LEASE_LOST`, `REQUEUED`, `CANCELLED`.
@@ -260,8 +263,8 @@ ALTER TABLE "task_worker" ADD COLUMN "lanes" text[] DEFAULT '{}'::text[] NOT NUL
 - **`adonis-outbox`** (`packages/adonis`) provides:
   - `defineConfig({ driver, tasks, switches, hooks, telemetry, options, lanes })` for `config/outbox.ts`, with `drivers.drizzle`, `drivers.lucid`, `drivers.memory` and `drivers.custom`. A driver resolves to `{ adapter, inboxStore?, listenUrl? }`. Without an `inboxStore`, the application boots and only using the inbox throws `E_INBOX_NOT_CONFIGURED`. `InferOutboxConfig` types the services from it.
   - `lazyHandler(() => import('#tasks/...'))`, which cuts the type circularity between the registry and handlers typed from it with `TaskHandlerOf<'kind'>`, and marks the loader with `markLazyHandler`.
-  - `OutboxProvider` registering `OutboxService`, `OutboxWorker`, `OutboxFence`, `OutboxOverview` and `OutboxInbox` as singletons in AdonisJS v7's IoC container, with the aliases `outbox`, `outbox.worker`, `outbox.fence`, `outbox.overview`, and `outbox.inbox`. `@inject()` on a class and `make` on a name give the same instance. It uses `app.container.make(Handler)` to resolve class-based handlers with `@inject()`. `adonis-outbox/services/main` exports the five as `outbox`, `outboxWorker`, `outboxFence`, `outboxOverview` and `outboxInbox`.
-  - `OutboxRecordInput<'kind'>` (`adonis-outbox/types`), what `record` takes for a kind of the registered configuration.
+  - `OutboxProvider` registering `OutboxService`, `OutboxWorker`, `OutboxFence`, `OutboxOverview` and `OutboxInbox` as singletons in AdonisJS v7's IoC container, with the aliases `outbox`, `outbox.worker`, `outbox.fence`, `outbox.overview`, and `outbox.inbox`. `@inject()` on a class and `make` on a name give the same instance. It uses `app.container.make(Handler)` to resolve class-based handlers with `@inject()`. `adonis-outbox/service` exports the five as `outbox`, `outboxWorker`, `outboxFence`, `outboxOverview` and `outboxInbox`.
+  - `OutboxRecordInput<'kind'>` (`adonis-outbox`), what `record` takes for a kind of the registered configuration.
   - AdonisJS events: `outbox:recorded`, `outbox:settled`, `outbox:reclaimed`, `outbox:exhausted`, `outbox:cancelled`.
   - Ace commands:
     - `outbox:run` starts a worker (`--lane`, `--only`, `--exclude`, `--defer`, `--concurrency`).
@@ -269,11 +272,11 @@ ALTER TABLE "task_worker" ADD COLUMN "lanes" text[] DEFAULT '{}'::text[] NOT NUL
     - `outbox:reclaim` takes back the tasks whose lease ran out, for every kind of the registry. It has no flags. A running worker already does it.
     - `make:task` creates a handler.
   - `OutboxInstrumentation` (`adonis-outbox/otel`), OpenTelemetry spans built on the diagnostics channels.
-  - Subpath exports: `adonis-outbox`, `/constants`, `/core`, `/drizzle`, `/lucid`, `/outbox_provider`, `/services/main`, `/commands`, `/types`, `/otel`.
+  - Subpath exports: `adonis-outbox`, `/constants`, `/core`, `/drizzle`, `/lucid`, `/provider`, `/service`, `/commands`, `/otel`. Each is one segment, except `/commands/*`, which Ace reads. The types of the application come from `adonis-outbox`, which also declares the `OutboxRegistry` that `config/outbox.ts` augments.
 
 ## 6. Tooling & Quality Gates
 
 - **Runtime & package manager:** Bun `1.5.0`.
 - **Toolchain:** `vite-plus` (`1.7.x`, bundling `tsrs`, Rust `tsrs-lint`, `oxlint`, `oxfmt`, `vitest`, `vp pack`). Zero Go `tsgolint` usage.
 - **CI:** GitHub Actions with Postgres 18 service running `lint`, `format:check`, `typecheck` (`tsrs`), `test` (unit + real Postgres integration tests across Core, Drizzle, Lucid, and AdonisJS), and `build` + `pack:check`.
-- **Releases:** Changesets (`@changesets/cli` + `@changesets/changelog-github`) publishing public packages to npm.
+- **Releases:** Changesets (`@changesets/cli` + `@changesets/changelog-github`) publishing `adonis-outbox` to npm from GitHub Actions, with npm Trusted Publishing (OIDC): there is no npm token.
