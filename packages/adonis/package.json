@@ -1,6 +1,6 @@
 {
   "name": "adonis-outbox",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Postgres transactional outbox and background tasks for AdonisJS v7",
   "keywords": [
     "adonisjs",
