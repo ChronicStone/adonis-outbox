@@ -63,6 +63,7 @@ export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutco
   outboxSchema
 ```
 
+- `inbox`, the table of [`OutboxInbox`](./inbox.md), is left out of the exports here, so drizzle-kit does not create it. Nothing else needs it. Export it the day you use the inbox.
 - `idDefault` keeps your ids as they are. `uuidv7()` is built into Postgres 18.
 - `actorColumnName` names the column of the operator, and `extraAttemptColumns` gives it its foreign key. The adapter also has an `actorColumn` option, for a schema you cannot change. It leaves a default `actorId` column in the Drizzle table, which drizzle-kit would then want to create.
 - Index names start with the name of their table: `task_due_idx`, `task_live_key_unique`. Rename an index of yours that does the same job instead of keeping both.

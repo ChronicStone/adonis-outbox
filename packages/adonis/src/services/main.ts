@@ -1,6 +1,7 @@
 import type { OutboxFence } from '@adonis-outbox/core'
 import app from '@adonisjs/core/services/app'
 import type {
+  RegisteredOutboxInbox,
   RegisteredOutboxOverview,
   RegisteredOutboxService,
   RegisteredOutboxWorker,
@@ -19,11 +20,15 @@ let outboxFence: OutboxFence
 
 let outboxOverview: RegisteredOutboxOverview
 
+/** Processes each message received from outside once. */
+let outboxInbox: RegisteredOutboxInbox
+
 await app.booted(async () => {
   outbox = await app.container.make('outbox')
   outboxWorker = await app.container.make('outbox.worker')
   outboxFence = await app.container.make('outbox.fence')
   outboxOverview = await app.container.make('outbox.overview')
+  outboxInbox = await app.container.make('outbox.inbox')
 })
 
-export { outbox as default, outbox, outboxFence, outboxOverview, outboxWorker }
+export { outbox as default, outbox, outboxFence, outboxInbox, outboxOverview, outboxWorker }

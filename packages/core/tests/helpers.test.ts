@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'vite-plus/test'
 import {
+  createMemoryAdapter,
   distinctTaskRecords,
   isUniqueViolation,
   moreActiveProgress,
   OutboxError,
+  OutboxService,
+  OutboxTransactionRequiredError,
   OutboxValidationError,
+  OutboxWorker,
   resolveWorkerKinds,
   summarizeKinds,
   taskAgain,
@@ -50,6 +54,29 @@ test('sorts outcomes into succeeded, skipped and failed', () => {
   expect(taskDone()).not.toHaveProperty('result')
 })
 
+const withJitter = (retryJitter: number) => ({
+  registry: {},
+  adapter: createMemoryAdapter(),
+  options: { retryJitter },
+})
+
+describe('the `retryJitter` option', () => {
+  test.each([-0.1, 1, Number.NaN, Number.POSITIVE_INFINITY])('refuses %d', (retryJitter) => {
+    const refusal = expect.objectContaining({
+      name: 'OutboxError',
+      code: 'E_OUTBOX_OPTIONS',
+      message: expect.stringContaining('retryJitter'),
+    })
+
+    expect(() => new OutboxService(withJitter(retryJitter))).toThrow(refusal)
+    expect(() => new OutboxWorker(withJitter(retryJitter))).toThrow(refusal)
+  })
+
+  test.each([0, 0.2, 0.99])('takes %d', (retryJitter) => {
+    expect(() => new OutboxWorker(withJitter(retryJitter))).not.toThrow()
+  })
+})
+
 describe('errors', () => {
   test.each([
     [new TaskNotFoundError(), 'E_TASK_NOT_FOUND', 404],
@@ -57,6 +84,7 @@ describe('errors', () => {
     [new TaskStandingCancelError(), 'E_TASK_STANDING_CANCEL', 409],
     [new TaskLiveDuplicateError(), 'E_TASK_LIVE_DUPLICATE', 409],
     [new TaskLeaseLostError(), 'E_TASK_LEASE_LOST', 409],
+    [new OutboxTransactionRequiredError(), 'E_OUTBOX_TRANSACTION_REQUIRED', 500],
     [
       new OutboxValidationError({ kind: 'a', phase: 'payload', issues: [] }),
       'E_OUTBOX_VALIDATION',

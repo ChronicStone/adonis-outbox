@@ -4,6 +4,7 @@ import {
   defineTasks,
   markLazyHandler,
   OutboxService,
+  OutboxTransactionRequiredError,
   TaskLiveDuplicateError,
   TaskNotFoundError,
   taskDone,
@@ -11,7 +12,13 @@ import {
   TaskStandingCancelError,
   TaskStateConflictError,
 } from '../src/index.js'
-import type { AnyTaskRegistry, MemoryTransaction, OutboxTask, TaskPatch } from '../src/index.js'
+import type {
+  AnyTaskRegistry,
+  MemoryDatabase,
+  MemoryTransaction,
+  OutboxTask,
+  TaskPatch,
+} from '../src/index.js'
 import { DAY_MS, deferred, HOUR_MS, outbox, recordingTelemetry } from './support.js'
 
 const NOW = new Date('2026-11-29T10:00:00.000Z')
@@ -107,6 +114,54 @@ describe('recording', () => {
 
     expect(adapter.tasks().map((task) => task.key)).toStrictEqual(['kept'])
     expect(adapter.notifications).toStrictEqual(['adonis_outbox_tasks'])
+  })
+
+  test.each([
+    ['the database', (database: MemoryDatabase): any => database],
+    ['undefined', (): any => undefined],
+    ['null', (): any => null],
+  ])('refuses %s where a transaction is due', async (_name, handle) => {
+    const { adapter, service } = outbox(registry)
+    const tx = handle(adapter.database)
+
+    await expect(service.recordIn(tx, { ...base, kind: 'mail', key: '1' })).rejects.toMatchObject({
+      name: 'OutboxTransactionRequiredError',
+      code: 'E_OUTBOX_TRANSACTION_REQUIRED',
+    })
+    expect(adapter.tasks()).toHaveLength(0)
+  })
+
+  test('checks the `tx` option too, and leaves a call without one alone', async () => {
+    const { adapter, service } = outbox(registry)
+    const record = { ...base, kind: 'mail' as const, key: '1' }
+
+    for (const tx of [adapter.database, null] as any[]) {
+      await expect(service.record(record, { tx })).rejects.toThrow(OutboxTransactionRequiredError)
+      await expect(service.recordMany([record], { tx })).rejects.toThrow(
+        OutboxTransactionRequiredError,
+      )
+    }
+
+    expect(adapter.tasks()).toHaveLength(0)
+
+    await service.recordStandalone(record)
+    await service.record({ ...record, key: '2' }, { tx: undefined })
+    await adapter.transaction((tx) => service.recordMany([{ ...record, key: '3' }], { tx }))
+
+    expect(adapter.tasks().map((task) => task.key)).toStrictEqual(['1', '2', '3'])
+  })
+
+  test('trusts the transaction of an adapter that cannot tell', async () => {
+    const { isTransaction: _, ...adapter } = createMemoryAdapter()
+    const service = new OutboxService({ registry, adapter })
+    const record = { ...base, kind: 'mail' as const, key: '1' }
+
+    await adapter.transaction((tx) => service.recordIn(tx, record))
+
+    expect(adapter.tasks()).toHaveLength(1)
+    await expect(service.recordIn(undefined as any, record)).rejects.toThrow(
+      OutboxTransactionRequiredError,
+    )
   })
 
   test('merges into the live task: latest payload, earliest time, sticky markers kept', async () => {
@@ -370,6 +425,31 @@ describe('waking workers', () => {
     })
 
     expect(adapter.notifications).toHaveLength(1)
+  })
+
+  test('never on a release given something else than a transaction', async () => {
+    const setup = outbox(registry)
+    const { adapter, service } = setup
+
+    await service.record({ ...base, kind: 'mail', key: '1' }, { now: NOW })
+    await patch(setup, { waitReason: 'QUOTA', runAt: LATER })
+
+    const before = adapter.tasks()
+
+    for (const tx of [adapter.database, null] as any[]) {
+      await expect(service.release({ kind: 'mail', keys: ['1'] }, { tx })).rejects.toThrow(
+        OutboxTransactionRequiredError,
+      )
+      // Even when there would have been nothing to release.
+      await expect(service.release({ kind: 'mail', keys: [] }, { tx })).rejects.toThrow(
+        'or leave `tx` out',
+      )
+    }
+
+    expect(adapter.tasks()).toStrictEqual(before)
+    await expect(
+      service.release({ kind: 'mail', keys: ['1'] }, { tx: undefined, now: NOW }),
+    ).resolves.toBe(1)
   })
 
   test('never fails a task that is already recorded: it is logged', async () => {

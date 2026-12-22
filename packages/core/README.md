@@ -51,6 +51,7 @@ await worker.processDue()
 
 - [Getting started](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/getting-started.md)
 - [DeliveryRunner](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/delivery-runner.md), for e-mails and webhooks that must not leave twice
+- [Inbox](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/inbox.md), for webhooks and messages that arrive twice
 - [Observability](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/observability.md)
 
 ## License

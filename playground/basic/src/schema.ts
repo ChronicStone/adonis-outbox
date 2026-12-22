@@ -18,5 +18,5 @@ export const outboxSchema = createOutboxSchema({
 })
 
 /** drizzle-kit reads exported tables and enums: an application exports them so it migrates them. */
-export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutcomeEnum } =
+export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttemptOutcomeEnum } =
   outboxSchema

@@ -117,6 +117,11 @@ export interface OutboxOptions {
   workerRetentionMs: number
   retryLadderMs: readonly number[]
   standingRetryCapMs: number
+  /**
+   * The share of a retry delay that is random, from 0 to below 1: with 0.2, a retry comes after 80%
+   * to 100% of its delay, so tasks that failed together do not all come back at once.
+   */
+  retryJitter: number
   settledRetentionMs: number
   failedRetentionMs: number
   purgeBatchSize: number
@@ -165,6 +170,7 @@ export const DEFAULT_OUTBOX_OPTIONS = {
   workerRetentionMs: DAY_MS,
   retryLadderMs: DEFAULT_RETRY_LADDER_MS,
   standingRetryCapMs: HOUR_MS,
+  retryJitter: 0,
   settledRetentionMs: 30 * DAY_MS,
   failedRetentionMs: 180 * DAY_MS,
   purgeBatchSize: 1000,

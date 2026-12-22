@@ -8,6 +8,7 @@ import {
   getColumns,
   gt,
   inArray,
+  is,
   isNotNull,
   isNull,
   lt,
@@ -16,7 +17,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm'
-import { alias } from 'drizzle-orm/pg-core'
+import { alias, PgAsyncTransaction } from 'drizzle-orm/pg-core'
 import type { AnyPgColumn, PgAsyncDatabase } from 'drizzle-orm/pg-core'
 import { createOverviewQueries } from './overview_queries.js'
 import { applicationTaskColumns, isLiveTask } from './schema.js'
@@ -531,6 +532,9 @@ export const createDrizzleAdapter: CreateDrizzleAdapter = (
     async transaction(run) {
       return await db.transaction(run)
     },
+
+    // The base class of the transactions of every Postgres driver, savepoints included.
+    isTransaction: (tx) => is(tx, PgAsyncTransaction),
 
     async notify(channel, tx = db) {
       await tx.execute(sql`select pg_notify(${channel}, '')`)

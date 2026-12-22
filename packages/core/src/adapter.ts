@@ -113,6 +113,12 @@ export interface OutboxAdapter<
   /** Runs `run` in one transaction: committed when it resolves, rolled back when it throws. */
   transaction: <T>(run: (tx: TTx) => Promise<T>) => Promise<T>
 
+  /**
+   * Whether this is a transaction, nested ones included, and not the database itself. Left out, a
+   * caller that records outside its transaction by mistake is not told.
+   */
+  isTransaction?: (tx: TTx) => boolean
+
   /** `select pg_notify(channel, '')`. */
   notify: (channel: string, tx?: TTx) => Promise<void>
 
@@ -232,6 +238,33 @@ export interface OutboxAdapter<
   attemptsByHour: (input: { since: Date }) => Promise<HourlyAttempts[]>
   /** The same, by kind and day of `timeZone`. */
   attemptsByDay: (input: { since: Date; timeZone: string }) => Promise<DailyAttempts[]>
+}
+
+// ---------------------------------------------------------------------------
+// Inbox
+// ---------------------------------------------------------------------------
+
+/** A message, as one consumer sees it. */
+export interface InboxMessage {
+  consumer: string
+  messageId: string
+}
+
+/** Where `OutboxInbox` keeps the messages each consumer has processed. */
+export interface InboxStore<TTx = unknown> {
+  /** Whether this is a transaction, nested ones included, and not the database itself. */
+  isTransaction?: (tx: TTx) => boolean
+  /**
+   * Files the message in the transaction of the caller, unless it is there already (`ON CONFLICT DO
+   * NOTHING`). True when it was not. While another transaction is filing the same message, it waits
+   * for that one to end.
+   */
+  claim: (tx: TTx, input: InboxMessage & { processedAt: Date }) => Promise<boolean>
+  has: (input: InboxMessage) => Promise<boolean>
+  /** Files the message on its own connection. False when it was there already. */
+  record: (input: InboxMessage & { processedAt: Date }) => Promise<boolean>
+  /** Deletes at most `limit` messages processed before `processedBefore`, the oldest first. */
+  purge: (input: { processedBefore: Date; limit: number }) => Promise<number>
 }
 
 // ---------------------------------------------------------------------------

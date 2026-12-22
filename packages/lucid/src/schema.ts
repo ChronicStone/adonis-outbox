@@ -1,5 +1,5 @@
 import { OutboxError, TASK_ATTEMPT_OUTCOMES, TASK_STATES } from '@adonis-outbox/core'
-import type { OutboxTaskAttempt, OutboxTaskColumns } from '@adonis-outbox/core'
+import type { InboxMessage, OutboxTaskAttempt, OutboxTaskColumns } from '@adonis-outbox/core'
 import type { ExtraTaskColumn } from './extra_columns.js'
 import { columnName, propertyName } from './naming.js'
 import type { ColumnNaming } from './naming.js'
@@ -14,7 +14,7 @@ export interface LucidOutboxSchemaOptions<
 > {
   /** An existing Postgres schema. Left out, the `search_path` of the connection applies. */
   schemaName?: string
-  tableNames?: { tasks?: string; attempts?: string; workers?: string }
+  tableNames?: { tasks?: string; attempts?: string; workers?: string; inbox?: string }
   enumNames?: { state?: string; outcome?: string }
   /** An SQL expression, such as `uuidv7()` from Postgres 18 on. Defaults to `gen_random_uuid()`. */
   idDefaultSql?: string
@@ -28,6 +28,11 @@ export interface OutboxWorkerColumns {
   lanes: string[]
   startedAt: Date
   seenAt: Date
+}
+
+/** A message a consumer of `OutboxInbox` has processed. */
+export interface OutboxInboxColumns extends InboxMessage {
+  processedAt: Date
 }
 
 /** Statements to run in order. */
@@ -99,6 +104,11 @@ const columnTypes = (input: {
     startedAt: 'timestamptz NOT NULL DEFAULT now()',
     seenAt: 'timestamptz NOT NULL DEFAULT now()',
   } satisfies ColumnTypes<OutboxWorkerColumns>,
+  inbox: {
+    consumer: 'text NOT NULL',
+    messageId: 'text NOT NULL',
+    processedAt: 'timestamptz NOT NULL DEFAULT now()',
+  } satisfies ColumnTypes<OutboxInboxColumns>,
 })
 
 const quoteColumns = <TColumn extends string>(
@@ -139,12 +149,14 @@ export const resolveSchema = (options: LucidOutboxSchemaOptions = {}) => {
     tasks: options.tableNames?.tasks ?? 'outbox_task',
     attempts: options.tableNames?.attempts ?? 'outbox_task_attempt',
     workers: options.tableNames?.workers ?? 'outbox_worker',
+    inbox: options.tableNames?.inbox ?? 'outbox_inbox',
   }
 
   const tables = {
     tasks: quoteQualified(schemaName, names.tasks),
     attempts: quoteQualified(schemaName, names.attempts),
     workers: quoteQualified(schemaName, names.workers),
+    inbox: quoteQualified(schemaName, names.inbox),
   }
 
   const enums = {
@@ -171,6 +183,7 @@ export const resolveSchema = (options: LucidOutboxSchemaOptions = {}) => {
       tasks: quoteColumns(types.tasks, columnNaming),
       attempts: quoteColumns(types.attempts, columnNaming),
       workers: quoteColumns(types.workers, columnNaming),
+      inbox: quoteColumns(types.inbox, columnNaming),
     },
     extraColumns: resolveExtraColumns(options.extraTaskColumns ?? [], {
       naming: columnNaming,
@@ -209,7 +222,7 @@ const declareExtraColumn = (column: ResolvedExtraColumn) =>
   ].join(' ')
 
 const createIndexes = ({ columns, names, tables }: ResolvedSchema) => {
-  const { attempts, tasks, workers } = columns
+  const { attempts, inbox, tasks, workers } = columns
   const queued = `${tasks.state} = ${quoteLiteral(TASK_STATES.QUEUED)}`
   const running = `${tasks.state} = ${quoteLiteral(TASK_STATES.RUNNING)}`
 
@@ -231,6 +244,7 @@ const createIndexes = ({ columns, names, tables }: ResolvedSchema) => {
     `CREATE ${index('attempts', 'task_idx', `(${attempts.taskId}, ${attempts.startedAt})`)}`,
     `CREATE ${index('attempts', 'ended_idx', `(${attempts.endedAt})`)}`,
     `CREATE ${index('workers', 'seen_idx', `(${workers.seenAt})`)}`,
+    `CREATE ${index('inbox', 'processed_idx', `(${inbox.processedAt})`)}`,
   ]
 }
 
@@ -253,9 +267,15 @@ export const generateOutboxSql = (options: LucidOutboxSchemaOptions = {}): Outbo
       ]),
       createTable(tables.attempts, declareColumns(columns.attempts, types.attempts)),
       createTable(tables.workers, declareColumns(columns.workers, types.workers)),
+      createTable(tables.inbox, [
+        ...declareColumns(columns.inbox, types.inbox),
+        // What makes a second delivery wait for the first, then find it.
+        `PRIMARY KEY (${columns.inbox.consumer}, ${columns.inbox.messageId})`,
+      ]),
       ...createIndexes(schema),
     ],
     down: [
+      `DROP TABLE IF EXISTS ${tables.inbox}`,
       `DROP TABLE IF EXISTS ${tables.workers}`,
       `DROP TABLE IF EXISTS ${tables.attempts}`,
       `DROP TABLE IF EXISTS ${tables.tasks}`,

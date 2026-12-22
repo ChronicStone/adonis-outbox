@@ -1,6 +1,6 @@
 # @adonis-outbox/drizzle
 
-The Drizzle schema, adapter and delivery store of [adonis-outbox](https://github.com/ChronicStone/adonis-outbox), a transactional outbox and background worker on Postgres.
+The Drizzle schema, adapter, delivery store and inbox store of [adonis-outbox](https://github.com/ChronicStone/adonis-outbox), a transactional outbox and background worker on Postgres.
 
 **In an AdonisJS app, install [`adonis-outbox`](https://npmjs.com/package/adonis-outbox) instead** and import from `adonis-outbox/drizzle`.
 
@@ -18,7 +18,7 @@ const db = drizzle(process.env.DATABASE_URL ?? '')
 export const outboxSchema = createOutboxSchema()
 
 // drizzle-kit only creates what a schema file exports.
-export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutcomeEnum } =
+export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttemptOutcomeEnum } =
   outboxSchema
 
 const registry = defineTasks()({
@@ -34,6 +34,7 @@ export const worker = new OutboxWorker({ registry, adapter })
 `@adonis-outbox/drizzle/types` holds the types that do not need `drizzle-orm` to be installed.
 
 - [Use it with Drizzle](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/drizzle.md)
+- [Inbox](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/inbox.md), for webhooks and messages that arrive twice
 - [Use an existing task table](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/existing-schema.md)
 
 ## License

@@ -1,5 +1,12 @@
-import { OutboxFence, OutboxOverview, OutboxService, OutboxWorker } from '@adonis-outbox/core'
+import {
+  OutboxFence,
+  OutboxInbox,
+  OutboxOverview,
+  OutboxService,
+  OutboxWorker,
+} from '@adonis-outbox/core'
 import type {
+  InboxStore,
   OutboxConfig as EngineConfig,
   OutboxLifecycleHooks,
   OutboxTelemetry,
@@ -9,22 +16,24 @@ import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { ApplicationService, EmitterService, LoggerService } from '@adonisjs/core/types'
 import type { AppOutboxWorker } from '../app_outbox_worker.js'
 import { fromApp } from '../from_app.js'
+import { noInboxStore } from '../no_inbox_store.js'
 import type { OutboxConfig, OutboxDriver } from '../types.js'
 
 type AnyOutboxConfig = OutboxConfig<any, any, any, any, any>
 
 type AnyHooks = OutboxLifecycleHooks<any, any, any, any>
 
-/** What the four services share: one adapter, one set of hooks. */
+/** What the services share: one adapter, one set of hooks, one inbox. */
 interface ResolvedOutbox {
   engine: EngineConfig<any, any, any, any, any>
+  inboxStore: InboxStore<any>
   listenUrl: OutboxDriver['listenUrl']
 }
 
 /**
- * Registers `outbox`, `outbox.worker`, `outbox.fence` and `outbox.overview`. Each is the alias of
- * its class, which `@inject()` reads: both give the same instance, and swapping the class in a test
- * swaps both.
+ * Registers `outbox`, `outbox.worker`, `outbox.fence`, `outbox.overview` and `outbox.inbox`. Each is
+ * the alias of its class, which `@inject()` reads: both give the same instance, and swapping the
+ * class in a test swaps both.
  */
 export default class OutboxProvider {
   #resolved: Promise<ResolvedOutbox> | null = null
@@ -77,10 +86,17 @@ export default class OutboxProvider {
       return new OutboxOverview(engine)
     })
 
+    this.#singleton(OutboxInbox, async () => {
+      const { engine, inboxStore } = await this.#resolve()
+
+      return new OutboxInbox({ store: inboxStore, options: engine.options })
+    })
+
     this.app.container.alias('outbox', OutboxService)
     this.app.container.alias('outbox.worker', OutboxWorker)
     this.app.container.alias('outbox.fence', OutboxFence)
     this.app.container.alias('outbox.overview', OutboxOverview)
+    this.app.container.alias('outbox.inbox', OutboxInbox)
   }
 
   /** Stops the worker this process runs. An application that only records has none. */
@@ -143,9 +159,14 @@ export default class OutboxProvider {
     }
 
     if (this.#isWarmingUp()) {
-      const { createMemoryAdapter } = await import('@adonis-outbox/core')
+      const { createMemoryAdapter, createMemoryInboxStore } = await import('@adonis-outbox/core')
+      const adapter = createMemoryAdapter()
 
-      return { engine: { ...shared, adapter: createMemoryAdapter() }, listenUrl: undefined }
+      return {
+        engine: { ...shared, adapter },
+        inboxStore: createMemoryInboxStore(adapter.database),
+        listenUrl: undefined,
+      }
     }
 
     const driver = await configProvider.resolve<OutboxDriver<any, any, any, any>>(
@@ -175,6 +196,7 @@ export default class OutboxProvider {
         telemetry: telemetry ?? logTo(logger),
         hooks: withEvents(hooks ?? {}, emitter),
       },
+      inboxStore: driver.inboxStore ?? noInboxStore,
       listenUrl: driver.listenUrl,
     }
   }

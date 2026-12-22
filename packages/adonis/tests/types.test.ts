@@ -2,6 +2,7 @@ import type {
   MemoryTransaction,
   OutboxAdapter,
   OutboxFence,
+  OutboxInbox,
   OutboxTask,
   TaskOutcome,
 } from '@adonis-outbox/core'
@@ -21,6 +22,7 @@ import type {
   OutboxRecordInput,
   OutboxTaskOf,
   RegisteredExtraInput,
+  RegisteredOutboxInbox,
   RegisteredOutboxService,
   RegisteredTx,
   TaskHandlerOf,
@@ -198,11 +200,26 @@ test('telemetry reads the columns of the driver without a cast', () => {
   expect(built.telemetry).toBeTypeOf('function')
 })
 
+// Only compiled: each mistake must be refused.
+const received = async (inbox: ContainerBindings['outbox.inbox'], tx: MemoryTransaction) => {
+  const message = { consumer: 'stripe', messageId: 'evt_1' }
+  const result = await inbox.processInTransaction(tx, { ...message, run: async () => 1 })
+
+  expectTypeOf(result).toEqualTypeOf<{ duplicate: false; value: number } | { duplicate: true }>()
+
+  // @ts-expect-error -- not a transaction of this driver
+  await inbox.processInTransaction('tx', { ...message, run: () => 1 })
+  // @ts-expect-error -- a message needs its id
+  await inbox.process({ consumer: 'stripe', run: () => 1 })
+}
+
 test('the registered configuration types the services, the handlers and the events', () => {
   type Service = ContainerBindings['outbox']
 
   expectTypeOf<Service>().toEqualTypeOf<RegisteredOutboxService>()
   expectTypeOf<ContainerBindings['outbox.fence']>().toEqualTypeOf<OutboxFence>()
+  expectTypeOf<ContainerBindings['outbox.inbox']>().toEqualTypeOf<RegisteredOutboxInbox>()
+  expectTypeOf<RegisteredOutboxInbox>().toEqualTypeOf<OutboxInbox<MemoryTransaction>>()
   expectTypeOf<RegisteredTx>().toEqualTypeOf<MemoryTransaction>()
   expectTypeOf<RegisteredExtraInput>().toEqualTypeOf<Partial<{ accountId: string | null }>>()
 
@@ -261,4 +278,5 @@ test('the registered configuration types the services, the handlers and the even
 
   expect(handler).toBeInstanceOf(Wrong)
   expect(mistakes).toBeTypeOf('function')
+  expect(received).toBeTypeOf('function')
 })

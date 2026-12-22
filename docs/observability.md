@@ -223,15 +223,16 @@ Alert on `oldest_due`: it rises whenever nobody is keeping up, whatever the reas
 
 ## Diagnostics channels
 
-The engine publishes on `node:diagnostics_channel` tracing channels, which cost nothing without a subscriber. `OutboxInstrumentation` is built on them.
+The engine publishes on `node:diagnostics_channel` tracing channels, which cost nothing without a subscriber. `OutboxInstrumentation` is built on them, and leaves out `inboxProcessChannel`: the request that received the message has its own span.
 
-| Export               | Channel                      | Set on the message when it ends |
-| -------------------- | ---------------------------- | ------------------------------- |
-| `taskRecordChannel`  | `adonis_outbox.task.record`  | `recorded`                      |
-| `taskExecuteChannel` | `adonis_outbox.task.execute` | `outcome`                       |
-| `taskSettleChannel`  | `adonis_outbox.task.settle`  | `next`                          |
-| `taskReclaimChannel` | `adonis_outbox.task.reclaim` | `expired`                       |
-| `deliveryRunChannel` | `adonis_outbox.delivery.run` | `run`                           |
+| Export                | Channel                       | Set on the message when it ends |
+| --------------------- | ----------------------------- | ------------------------------- |
+| `taskRecordChannel`   | `adonis_outbox.task.record`   | `recorded`                      |
+| `taskExecuteChannel`  | `adonis_outbox.task.execute`  | `outcome`                       |
+| `taskSettleChannel`   | `adonis_outbox.task.settle`   | `next`                          |
+| `taskReclaimChannel`  | `adonis_outbox.task.reclaim`  | `expired`                       |
+| `deliveryRunChannel`  | `adonis_outbox.delivery.run`  | `run`                           |
+| `inboxProcessChannel` | `adonis_outbox.inbox.process` | `duplicate`                     |
 
 ```ts
 import { tracingChannel } from 'node:diagnostics_channel'

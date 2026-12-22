@@ -16,7 +16,11 @@ export * from './hooks.js'
 
 export type { JsonRecord } from './json.js'
 
-export { createMemoryAdapter, createMemoryDeliveryStore } from './memory_adapter.js'
+export {
+  createMemoryAdapter,
+  createMemoryDeliveryStore,
+  createMemoryInboxStore,
+} from './memory_adapter.js'
 
 export type {
   MemoryAdapter,
@@ -24,6 +28,8 @@ export type {
   MemoryDelivery,
   MemoryDeliveryRecipient,
   MemoryDeliveryStore,
+  MemoryInboxMessage,
+  MemoryInboxStore,
   MemoryWorker,
 } from './memory_adapter.js'
 
@@ -32,6 +38,8 @@ export { MemoryDatabase } from './memory_database.js'
 export { MemoryTransaction } from './memory_transaction.js'
 
 export * from './outbox_fence.js'
+
+export * from './outbox_inbox.js'
 
 export * from './outbox_overview.js'
 

@@ -4,7 +4,7 @@
 
 ## The schema
 
-`createOutboxSchema()` builds the three tables and the two enums. Export each of them, because drizzle-kit only creates what a schema file exports.
+`createOutboxSchema()` builds the four tables and the two enums. Export each of them, because drizzle-kit only creates what a schema file exports.
 
 ```ts
 // database/outbox_schema.ts
@@ -14,7 +14,12 @@ import { index, text, uuid } from 'drizzle-orm/pg-core'
 import { accounts, users } from '#database/schema'
 
 export const outboxSchema = createOutboxSchema({
-  tableNames: { tasks: 'task', attempts: 'task_attempt', workers: 'task_worker' },
+  tableNames: {
+    tasks: 'task',
+    attempts: 'task_attempt',
+    workers: 'task_worker',
+    inbox: 'message_inbox',
+  },
   enumNames: { state: 'task_state', outcome: 'task_attempt_outcome' },
   idDefault: sql`uuidv7()`,
   extraTaskColumns: {
@@ -26,21 +31,21 @@ export const outboxSchema = createOutboxSchema({
   ],
 })
 
-export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutcomeEnum } =
+export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttemptOutcomeEnum } =
   outboxSchema
 ```
 
 Every option can be left out:
 
-| Option                                       | Default                                               | What it does                                       |
-| -------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------- |
-| `tableNames`                                 | `outbox_task`, `outbox_task_attempt`, `outbox_worker` | Names the tables. Index names start with them.     |
-| `enumNames`                                  | `outbox_task_state`, `outbox_task_attempt_outcome`    | Names the enums.                                   |
-| `idDefault`                                  | `gen_random_uuid()`                                   | Default of the ids. `uuidv7()` needs Postgres 18.  |
-| `extraTaskColumns`, `extraTaskIndexes`       | none                                                  | Your own task columns and indexes.                 |
-| `extraAttemptColumns`, `extraAttemptIndexes` | none                                                  | The same on attempts. The engine never fills them. |
-| `extraWorkerColumns`                         | none                                                  | The same on workers.                               |
-| `actorColumnName`                            | `actorId`                                             | Names the attempt column that holds the operator.  |
+| Option                                       | Default                                                               | What it does                                       |
+| -------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
+| `tableNames`                                 | `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox` | Names the tables. Index names start with them.     |
+| `enumNames`                                  | `outbox_task_state`, `outbox_task_attempt_outcome`                    | Names the enums.                                   |
+| `idDefault`                                  | `gen_random_uuid()`                                                   | Default of the ids. `uuidv7()` needs Postgres 18.  |
+| `extraTaskColumns`, `extraTaskIndexes`       | none                                                                  | Your own task columns and indexes.                 |
+| `extraAttemptColumns`, `extraAttemptIndexes` | none                                                                  | The same on attempts. The engine never fills them. |
+| `extraWorkerColumns`                         | none                                                                  | The same on workers.                               |
+| `actorColumnName`                            | `actorId`                                                             | Names the attempt column that holds the operator.  |
 
 An extra column cannot take the name of an engine column. A column that is `notNull()` needs a default if any kind has a `clock`, because the worker records those tasks itself.
 
@@ -58,6 +63,8 @@ export const auditedSchema = createOutboxSchema({
   },
 })
 ```
+
+`inbox` is only for [`OutboxInbox`](./inbox.md). Leave it out of the exports if you do not use it.
 
 If you already have such tables, see [Use an existing task table](./existing-schema.md).
 

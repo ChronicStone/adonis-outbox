@@ -54,7 +54,12 @@ describe(createOutboxTables, () => {
     await createOutboxTables(db, { schemaName })
 
     expect(await enums()).toStrictEqual(['outbox_task_attempt_outcome', 'outbox_task_state'])
-    expect(await tables()).toStrictEqual(['outbox_task', 'outbox_task_attempt', 'outbox_worker'])
+    expect(await tables()).toStrictEqual([
+      'outbox_inbox',
+      'outbox_task',
+      'outbox_task_attempt',
+      'outbox_worker',
+    ])
     expect(await columns('outbox_task')).toStrictEqual([
       'id',
       'kind',
@@ -115,6 +120,29 @@ describe(createOutboxTables, () => {
       'outbox_worker_pkey',
       'outbox_worker_seen_idx',
     ])
+    expect(await columns('outbox_inbox')).toStrictEqual(['consumer', 'message_id', 'processed_at'])
+    expect(await indexes('outbox_inbox')).toStrictEqual({
+      outbox_inbox_pkey:
+        'CREATE UNIQUE INDEX outbox_inbox_pkey ON outbox_inbox USING btree (consumer, message_id)',
+      outbox_inbox_processed_idx:
+        'CREATE INDEX outbox_inbox_processed_idx ON outbox_inbox USING btree (processed_at)',
+    })
+  })
+
+  it('adds the inbox to the tables an earlier version created', async () => {
+    await createOutboxTables(db, { schemaName })
+    await db.raw('drop table ??.outbox_inbox', [schemaName])
+    await db.raw(
+      `insert into ??.outbox_task (kind, key, created_by) values ('kept', '1', 'test')`,
+      [schemaName],
+    )
+
+    await createOutboxTables(db, { schemaName })
+
+    const { rows } = await db.raw('select kind from ??.outbox_task', [schemaName])
+
+    expect(rows).toStrictEqual([{ kind: 'kept' }])
+    expect(await tables()).toContain('outbox_inbox')
   })
 
   it('writes camelCase columns, other names and the extra columns when asked', async () => {
@@ -122,7 +150,12 @@ describe(createOutboxTables, () => {
       schemaName,
       columnNaming: 'camelCase',
       idDefaultSql: 'uuidv7()',
-      tableNames: { tasks: 'task', attempts: 'task_attempt', workers: 'task_worker' },
+      tableNames: {
+        tasks: 'task',
+        attempts: 'task_attempt',
+        workers: 'task_worker',
+        inbox: 'message_inbox',
+      },
       enumNames: { state: 'task_state', outcome: 'task_outcome' },
       extraTaskColumns: [
         { name: 'accountId', sqlType: 'uuid' },
@@ -132,8 +165,9 @@ describe(createOutboxTables, () => {
 
     await createOutboxTables(db, options)
 
-    expect(await tables()).toStrictEqual(['task', 'task_attempt', 'task_worker'])
+    expect(await tables()).toStrictEqual(['message_inbox', 'task', 'task_attempt', 'task_worker'])
     expect(await enums()).toStrictEqual(['task_outcome', 'task_state'])
+    expect(await columns('message_inbox')).toStrictEqual(['consumer', 'messageId', 'processedAt'])
     expect(await columns('task')).toStrictEqual(
       expect.arrayContaining(['subjectType', 'consecutiveFailures', 'accountId', 'priority']),
     )
@@ -193,7 +227,12 @@ describe(createOutboxTables, () => {
       await createOutboxTables(tx)
     })
 
-    expect(await tables()).toStrictEqual(['outbox_task', 'outbox_task_attempt', 'outbox_worker'])
+    expect(await tables()).toStrictEqual([
+      'outbox_inbox',
+      'outbox_task',
+      'outbox_task_attempt',
+      'outbox_worker',
+    ])
   })
 })
 
@@ -211,7 +250,7 @@ describe('in a Lucid migration', () => {
 
     await lucid.transaction((tx) => createOutboxTables(tx, { schemaName }))
 
-    expect(await tables()).toHaveLength(3)
+    expect(await tables()).toHaveLength(4)
 
     await dropOutboxTables(lucid.connection(), { schemaName })
 
@@ -236,6 +275,7 @@ describe('in a Lucid migration', () => {
 
     expect(await tables()).toStrictEqual([
       'account',
+      'outbox_inbox',
       'outbox_task',
       'outbox_task_attempt',
       'outbox_worker',
@@ -257,7 +297,12 @@ describe('quoted names', () => {
     const options: LucidOutboxSchemaOptions = {
       schemaName,
       columnNaming: 'camelCase',
-      tableNames: { tasks: hostile, attempts: `what? 'now'`, workers: '$$; select 1' },
+      tableNames: {
+        tasks: hostile,
+        attempts: `what? 'now'`,
+        workers: '$$; select 1',
+        inbox: `in"b'ox`,
+      },
       enumNames: { state: `s'; end; $$`, outcome: 'o?"' },
       extraTaskColumns: [{ name: 'odd " ? name', sqlType: 'text' }],
     }
@@ -265,7 +310,7 @@ describe('quoted names', () => {
     await createOutboxTables(db, options)
 
     expect(await tables()).toStrictEqual(
-      expect.arrayContaining([hostile, `what? 'now'`, '$$; select 1']),
+      expect.arrayContaining([hostile, `what? 'now'`, '$$; select 1', `in"b'ox`]),
     )
     expect(await enums()).toStrictEqual(expect.arrayContaining([`s'; end; $$`, 'o?"']))
     expect(await columns(hostile)).toContain('odd " ? name')

@@ -1,10 +1,11 @@
 import type {
+  InboxStore,
   MemoryAdapterOptions,
   MemoryTransaction,
   OutboxAdapter,
   OutboxTask,
 } from '@adonis-outbox/core'
-import type { DrizzleDatabase } from '@adonis-outbox/drizzle'
+import type { DrizzleDatabase, DrizzleInboxStoreOptions } from '@adonis-outbox/drizzle'
 import type {
   DrizzleAdapterOptions,
   DrizzleDatabaseLike,
@@ -106,7 +107,8 @@ export const drivers = {
     const { db, listenUrl, ...adapterOptions } = options
 
     return configProvider.create(async (app) => {
-      const { createDrizzleAdapter } = await import('@adonis-outbox/drizzle')
+      const { createDrizzleAdapter, createDrizzleInboxStore } =
+        await import('@adonis-outbox/drizzle')
 
       const connection: any = await fromApp(app, db)
 
@@ -118,7 +120,14 @@ export const drivers = {
         },
       )
 
-      return { adapter, listenUrl }
+      // SAFETY: `OutboxSchemaLike` is any schema of `createOutboxSchema`, without its Drizzle types.
+      const { inbox } = options.schema as Partial<DrizzleInboxStoreOptions['schema']>
+
+      // A schema written before the inbox existed has none.
+      const inboxStore: InboxStore<any> | undefined =
+        inbox && createDrizzleInboxStore<DrizzleDatabase>({ db: connection, schema: { inbox } })
+
+      return { adapter, inboxStore, listenUrl }
     })
   },
 
@@ -137,19 +146,23 @@ export const drivers = {
     const { conflictMergeColumns, connectionName, filterColumns, listenUrl, schema } = options
 
     return configProvider.create(async (app) => {
-      const [{ createLucidAdapter }, database] = await Promise.all([
+      const [{ createLucidAdapter, createLucidInboxStore }, database] = await Promise.all([
         import('@adonis-outbox/lucid'),
         lucidDatabase(app),
       ])
 
+      const db = lucidConnection(database, connectionName)
+
       const adapter: OutboxAdapter<any, any, any, any> = createLucidAdapter({
         ...schema,
-        db: lucidConnection(database, connectionName),
+        db,
         conflictMergeColumns,
         filterColumns,
       })
 
-      return { adapter, listenUrl }
+      const inboxStore: InboxStore<any> = createLucidInboxStore({ ...schema, db })
+
+      return { adapter, inboxStore, listenUrl }
     })
   },
 
@@ -161,9 +174,10 @@ export const drivers = {
     options?: MemoryAdapterOptions<TExtra, TExtraFilters>,
   ): OutboxDriverProvider<OutboxTask & TExtra, MemoryTransaction, Partial<TExtra>, TExtraFilters> {
     return configProvider.create(async () => {
-      const { createMemoryAdapter } = await import('@adonis-outbox/core')
+      const { createMemoryAdapter, createMemoryInboxStore } = await import('@adonis-outbox/core')
+      const adapter = createMemoryAdapter(options)
 
-      return { adapter: createMemoryAdapter(options) }
+      return { adapter, inboxStore: createMemoryInboxStore(adapter.database) }
     })
   },
 

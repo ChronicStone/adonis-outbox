@@ -36,7 +36,7 @@ npx drizzle-kit migrate
 node ace migration:run
 ```
 
-Both create `outbox_task`, `outbox_task_attempt` and `outbox_worker`. [Drizzle](./drizzle.md) and [Lucid](./lucid.md) explain how to rename them and add your own columns.
+Both create `outbox_task`, `outbox_task_attempt`, `outbox_worker` and `outbox_inbox`. [Drizzle](./drizzle.md) and [Lucid](./lucid.md) explain how to rename them and add your own columns.
 
 ## 3. Declare a task
 
@@ -99,6 +99,8 @@ A handler answers with one of these:
 
 An error the handler throws counts as `taskRetry` with the code `UNEXPECTED_ERROR`.
 
+In production, set `retryJitter: 0.2` in the `options` of `config/outbox.ts`: each retry then runs up to 20% sooner than its step, at random, so tasks that failed in the same outage do not all come back at once. It is `0` by default.
+
 ## 5. Record it
 
 With Drizzle:
@@ -125,6 +127,8 @@ export const createInvoice = async (draft: typeof invoices.$inferInsert, userId:
 ```
 
 With Lucid, the callback of `db.transaction` gives a `TransactionClientContract`, and it is passed the same way. See [Lucid](./lucid.md#record-in-a-transaction).
+
+Passing `db`, `undefined` or `null` instead of the transaction throws `E_OUTBOX_TRANSACTION_REQUIRED` before any SQL runs. Without a transaction to join, call `outbox.recordStandalone(task)`. The `tx` option of `record`, `recordMany` and `release` is checked the same way: leave it out when there is none.
 
 `key` names the piece of work. While a task of that kind and key is queued or running, recording it again updates its payload, keeps the earlier `runAt`, and makes a running task run once more. Once it has ended, recording it again creates a new task.
 
@@ -215,6 +219,7 @@ const ran = await outboxWorker.processDue()
 ## Next
 
 - [Drizzle](./drizzle.md) or [Lucid](./lucid.md): your own columns, foreign keys and indexes
+- [Inbox](./inbox.md): webhooks and broker messages handled once, however often they arrive
 - [DeliveryRunner](./delivery-runner.md): e-mails and webhooks that must not leave twice
 - [Worker lanes](./worker-lanes.md): dedicated workers, serial keys and clocks
 - [Observability](./observability.md): traces, events, logs and gauges

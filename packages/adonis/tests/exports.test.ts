@@ -57,6 +57,7 @@ describe('entry points', () => {
         'OutboxWorker',
         'OutboxFence',
         'OutboxOverview',
+        'OutboxInbox',
         'defineConfig',
         'drivers',
         'configure',
@@ -85,4 +86,5 @@ test('services/main gives the singletons of the container', async () => {
   await expect(app.container.make('outbox.worker')).resolves.toBe(services.outboxWorker)
   await expect(app.container.make('outbox.fence')).resolves.toBe(services.outboxFence)
   await expect(app.container.make('outbox.overview')).resolves.toBe(services.outboxOverview)
+  await expect(app.container.make('outbox.inbox')).resolves.toBe(services.outboxInbox)
 })

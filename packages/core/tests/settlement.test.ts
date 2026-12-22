@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test, vi } from 'vite-plus/test'
 import {
   settlementEvent,
   settleTask,
@@ -285,6 +285,56 @@ describe('the retry ladder', () => {
     expect(settle(outcome, { attempts: 1 }, { definition: { retryLadderMs: [20] } })).toMatchObject(
       { state: 'FAILED' },
     )
+  })
+
+  test.each([
+    [0, 0.75],
+    [0.5, 0.875],
+    [1, 1],
+  ])('spreads a retry with `retryJitter`, for a random %d', (random, share) => {
+    const jitter = { retryJitter: 0.25, random: () => random }
+    const outcome = taskRetry({ code: 'DOWN' })
+
+    expect(settle(outcome, {}, jitter)).toMatchObject({ runAt: at(share * MINUTE_MS) })
+    expect(settle(outcome, { attempts: 6 }, jitter)).toMatchObject({ runAt: at(share * DAY_MS) })
+    // A standing task: the share is taken from its cap.
+    expect(settle(outcome, { attempts: 6, standing: true }, jitter)).toMatchObject({
+      runAt: at(share * HOUR_MS),
+    })
+  })
+
+  test('never jitters a retry past the next clock run', () => {
+    const everyMinute = { definition: { clock: { every: MINUTE_MS } }, retryJitter: 0.25 }
+    const task = { attempts: 1, standing: true }
+
+    // 75% of five minutes is still past the clock.
+    expect(
+      settle(taskRetry({ code: 'DOWN' }), task, { ...everyMinute, random: () => 0 }),
+    ).toMatchObject({ runAt: at(MINUTE_MS) })
+  })
+
+  test('jitters to whole milliseconds, at least one unless the step has none', () => {
+    const jitter = { retryJitter: 0.9, random: () => 0 }
+    const outcome = taskRetry({ code: 'DOWN' })
+
+    for (const [step, delay] of [
+      [18, 2],
+      [1, 1],
+      [0, 0],
+    ] as const) {
+      expect(settle(outcome, {}, { ...jitter, retryLadderMs: [step] })).toMatchObject({
+        runAt: at(delay),
+      })
+    }
+  })
+
+  test('has no jitter by default', () => {
+    const random = vi.fn<() => number>(() => 0)
+
+    expect(settle(taskRetry({ code: 'DOWN' }), {}, { random })).toMatchObject({
+      runAt: at(MINUTE_MS),
+    })
+    expect(random).not.toHaveBeenCalled()
   })
 
   test('decides when a lost lease is the last one', () => {

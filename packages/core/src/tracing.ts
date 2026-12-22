@@ -40,6 +40,15 @@ export interface DeliveryRunMessage {
   run?: JsonRecord
 }
 
+export interface InboxProcessMessage {
+  consumer: string
+  messageId: string
+  /** Whether the message is filed in the caller's own transaction. */
+  transactional: boolean
+  /** Set once processed, or found to be already. */
+  duplicate?: boolean
+}
+
 /**
  * Tracing channels of `node:diagnostics_channel`. Each one publishes `start`, `end`, `asyncStart`,
  * `asyncEnd` and `error` around its operation, and costs nothing without a subscriber:
@@ -66,4 +75,8 @@ export const taskReclaimChannel = diagnosticsChannel.tracingChannel<TaskReclaimM
 
 export const deliveryRunChannel = diagnosticsChannel.tracingChannel<DeliveryRunMessage>(
   'adonis_outbox.delivery.run',
+)
+
+export const inboxProcessChannel = diagnosticsChannel.tracingChannel<InboxProcessMessage>(
+  'adonis_outbox.inbox.process',
 )

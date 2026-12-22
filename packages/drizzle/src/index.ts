@@ -12,6 +12,8 @@ export * from './delivery_store.js'
 
 export * from './helpers.js'
 
+export * from './inbox_store.js'
+
 export { createOutboxSchema } from './schema.js'
 
 export type {
@@ -19,6 +21,7 @@ export type {
   NoColumns,
   OutboxAttemptOutcomeEnum,
   OutboxColumnBuilders,
+  OutboxInboxTable,
   OutboxSchema,
   OutboxSchemaOptions,
   OutboxTable,

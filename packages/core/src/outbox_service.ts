@@ -1,4 +1,5 @@
 import type { OutboxAdapter, TaskInsert, TaskReleaseFilter } from './adapter.js'
+import { assertTransaction } from './assert_transaction.js'
 import { resolveConfig, runAfterCommit } from './config.js'
 import type { OutboxConfig } from './config.js'
 import {
@@ -11,6 +12,7 @@ import { DeliveryRunner } from './delivery_runner.js'
 import type { DeliveryRunnerConfig } from './delivery_runner.js'
 import {
   isUniqueViolation,
+  OutboxTransactionRequiredError,
   TaskLiveDuplicateError,
   TaskNotFoundError,
   TaskStandingCancelError,
@@ -95,10 +97,19 @@ export class OutboxService<
     return task as RecordedTask<TKind>
   }
 
+  /**
+   * Records a task in the caller's transaction. Throws `OutboxTransactionRequiredError`, before any
+   * query, when `tx` is missing or is the database itself.
+   */
   async recordIn<TKind extends TaskKind<TRegistry>>(
     tx: TTx,
     input: TaskRecordInputFor<TRegistry, TExtraInput, TKind>,
   ): Promise<RecordedTask<TKind>> {
+    // `record` would take it for a task that joins no transaction.
+    if (tx === undefined) {
+      throw new OutboxTransactionRequiredError()
+    }
+
     return await this.record(input, { tx })
   }
 
@@ -149,12 +160,17 @@ export class OutboxService<
 
   /**
    * Lets waiting tasks run now because what they waited for happened, and makes the running ones
-   * run once more. Needs at least one filter besides `kind`; an empty list matches nothing.
+   * run once more. Needs at least one filter besides `kind`; an empty list matches nothing. With
+   * `tx`, they are only released if that transaction commits.
    */
   async release(
     input: Omit<TaskReleaseFilter<TExtraFilters>, 'kind'> & { kind: TaskKind<TRegistry> },
     options: { tx?: TTx; now?: Date } = {},
   ): Promise<number> {
+    if (options.tx !== undefined) {
+      assertTransaction(this.adapter, options.tx, 'leave `tx` out')
+    }
+
     const { extraFilters, keys, subjectIds, subjectType } = input
 
     const scopes: unknown[] = [
@@ -454,6 +470,10 @@ export class OutboxService<
     inputs: readonly TaskRecordInput[],
     options: { tx?: TTx; now?: Date },
   ): Promise<RecordedTask[]> {
+    if (options.tx !== undefined) {
+      assertTransaction(this.adapter, options.tx)
+    }
+
     if (inputs.length === 0) {
       return []
     }

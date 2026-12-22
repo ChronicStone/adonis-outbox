@@ -141,6 +141,7 @@ const tableStatements = (table: PgTable) => {
 
   const definitions = [
     ...config.columns.map((column) => columnDefinition(column, table)),
+    ...config.primaryKeys.map(({ columns }) => `primary key (${namesOf(columns)})`),
     ...config.checks.map(
       (check) => `constraint ${nameOf(check.name)} check (${inline(check.value)})`,
     ),
@@ -179,7 +180,12 @@ const tableStatements = (table: PgTable) => {
  * already.
  */
 export const generateDrizzleOutboxSql = (schema: OutboxSchema): string => {
-  const tables = [schema.tasks, schema.taskAttempts, schema.taskWorkers].map(tableStatements)
+  const tables = [
+    schema.tasks,
+    schema.taskAttempts,
+    schema.taskWorkers,
+    ...(schema.inbox ? [schema.inbox] : []),
+  ].map((table) => tableStatements(table))
 
   const enums = [schema.taskStateEnum, schema.taskAttemptOutcomeEnum].map(
     ({ enumName, enumValues }) =>

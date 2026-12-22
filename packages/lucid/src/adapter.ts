@@ -17,7 +17,7 @@ import type {
   TaskInsert,
   TaskKindCount,
 } from '@adonis-outbox/core'
-import { runSql, toDate } from './client.js'
+import { isTransactionClient, runSql, toDate } from './client.js'
 import type { LucidClient, TransactionOf, TransactionSource } from './client.js'
 import type {
   ExtraTaskColumn,
@@ -296,6 +296,7 @@ export function createLucidAdapter(
 
   return {
     transaction: (run) => db.transaction(run),
+    isTransaction: isTransactionClient,
 
     notify: async (channel, tx) => {
       await execute(sql`select pg_notify(${channel}, '')`, tx)

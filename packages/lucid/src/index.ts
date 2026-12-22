@@ -29,6 +29,10 @@ export type {
   SqlTypeValue,
 } from './extra_columns.js'
 
+export { createLucidInboxStore } from './inbox_store.js'
+
+export type { LucidInboxStoreOptions } from './inbox_store.js'
+
 export { createOutboxTables, dropOutboxTables } from './migrations.js'
 
 export type { MigrationTarget, SchemaBuilderLike } from './migrations.js'

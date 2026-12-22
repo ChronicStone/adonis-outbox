@@ -1113,6 +1113,7 @@ export class OutboxWorker<
         now,
         retryLadderMs: options.retryLadderMs,
         standingRetryCapMs: options.standingRetryCapMs,
+        retryJitter: options.retryJitter,
       })
 
       const stored = await this.adapter.updateTask(tx, {

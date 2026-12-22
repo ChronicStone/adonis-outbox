@@ -49,7 +49,7 @@ export const outboxSchema = createOutboxSchema()
  * drizzle-kit only creates the tables and enums a schema file exports: add this file to the
  * "schema" of drizzle.config.ts, then generate a migration.
  */
-export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutcomeEnum } =
+export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttemptOutcomeEnum } =
   outboxSchema"
 `;
 

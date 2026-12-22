@@ -2,6 +2,8 @@ import type {
   DeliveryPatch,
   DeliveryRecipientPatch,
   DeliveryStore,
+  InboxMessage,
+  InboxStore,
   OutboxAdapter,
   TaskInsert,
 } from './adapter.js'
@@ -17,7 +19,7 @@ import { TaskNotFoundError } from './errors.js'
 import { MemoryDatabase } from './memory_database.js'
 import { memoryIds } from './memory_ids.js'
 import { MemoryTable } from './memory_table.js'
-import type { MemoryTransaction } from './memory_transaction.js'
+import { MemoryTransaction } from './memory_transaction.js'
 import { MemoryUniqueViolationError } from './memory_unique_violation_error.js'
 import { jsonCopy } from './schema.js'
 import type {
@@ -289,6 +291,7 @@ export const createMemoryAdapter = <
     workers: () => workers.select(() => true),
 
     transaction: (run) => database.transaction(run),
+    isTransaction: (tx) => tx instanceof MemoryTransaction,
 
     async notify(channel, tx) {
       await database.within(tx, (own) => {
@@ -864,5 +867,70 @@ export const createMemoryDeliveryStore = (
         await updateRecipient(tx, { id, ...input })
       }
     },
+  }
+}
+
+export interface MemoryInboxMessage extends InboxMessage {
+  processedAt: Date
+}
+
+export interface MemoryInboxStore extends InboxStore<MemoryTransaction> {
+  readonly database: MemoryDatabase
+  /** The committed messages, oldest first, for assertions. */
+  messages: () => MemoryInboxMessage[]
+}
+
+const inboxId = ({ consumer, messageId }: InboxMessage) => JSON.stringify([consumer, messageId])
+
+const byProcessedAt = (left: MemoryInboxMessage, right: MemoryInboxMessage) =>
+  left.processedAt.getTime() - right.processedAt.getTime()
+
+/**
+ * An inbox store without a database, for tests. Give it the `database` of the memory adapter to
+ * process a message and record its tasks in one transaction.
+ */
+export const createMemoryInboxStore = (database = new MemoryDatabase()): MemoryInboxStore => {
+  const inbox = new MemoryTable<MemoryInboxMessage & { id: string }>('inbox')
+
+  const claim = async (tx: MemoryTransaction, message: MemoryInboxMessage) => {
+    const id = inboxId(message)
+
+    await database.lock(tx, inbox.lockKey(id))
+
+    if (inbox.get(id, tx)) {
+      return false
+    }
+
+    inbox.put(tx, { ...message, id })
+
+    return true
+  }
+
+  return {
+    database,
+    messages: () =>
+      inbox
+        .select(() => true)
+        .toSorted(byProcessedAt)
+        .map(({ id: _, ...message }) => message),
+
+    isTransaction: (tx) => tx instanceof MemoryTransaction,
+    claim,
+    has: (message) => Promise.try(() => inbox.get(inboxId(message)) !== null),
+    record: (message) => database.transaction((tx) => claim(tx, message)),
+
+    purge: ({ processedBefore, limit }) =>
+      database.transaction((tx) => {
+        const purged = inbox
+          .select((message) => message.processedAt < processedBefore)
+          .toSorted(byProcessedAt)
+          .slice(0, limit)
+
+        for (const { id } of purged) {
+          inbox.remove(tx, id)
+        }
+
+        return purged.length
+      }),
   }
 }

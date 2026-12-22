@@ -83,6 +83,44 @@ describe('transactions', () => {
     await expect(only()).resolves.toMatchObject({ key: 'outside' })
   })
 
+  test('refuses the database where a transaction is due, and records nothing', async () => {
+    const { service } = outbox(registry)
+    const refusal = { code: 'E_OUTBOX_TRANSACTION_REQUIRED' }
+
+    for (const tx of [database.db, undefined, null] as any[]) {
+      await expect(service.recordIn(tx, mail('1'))).rejects.toMatchObject(refusal)
+    }
+
+    const tx: any = database.db
+
+    await expect(service.record(mail('1'), { tx })).rejects.toMatchObject(refusal)
+    await expect(service.recordMany([mail('1')], { tx })).rejects.toMatchObject(refusal)
+    await expect(service.release({ kind: 'mail' }, { tx })).rejects.toMatchObject(refusal)
+    await expect(countTasks()).resolves.toBe(0)
+
+    await service.recordStandalone(mail('1'))
+
+    await expect(only()).resolves.toMatchObject({ key: '1' })
+  })
+
+  test('records in a nested transaction, and forgets it with its savepoint', async () => {
+    const { service } = outbox(registry)
+
+    await database.db.transaction(async (tx) => {
+      await tx.transaction((nested) => service.recordIn(nested, mail('kept')))
+
+      await expect(
+        tx.transaction(async (nested) => {
+          await service.recordIn(nested, mail('lost'))
+
+          throw new RollbackError()
+        }),
+      ).rejects.toThrow(RollbackError)
+    })
+
+    await expect(only()).resolves.toMatchObject({ key: 'kept' })
+  })
+
   test('undoes a merge that rolls back', async () => {
     const { service } = outbox(registry)
 

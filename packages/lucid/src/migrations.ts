@@ -35,8 +35,8 @@ const migrate = async (target: MigrationTarget, statements: readonly string[]) =
 }
 
 /**
- * Creates the two enums, the three tables and their indexes, all or none. Running it again changes
- * nothing.
+ * Creates the two enums, the four tables and their indexes, all or none. Running it again only adds
+ * what is missing, such as the inbox of an application that had the first three tables.
  *
  * In a Lucid migration, pass `this.schema` or `this.db`. With `this.schema`, the statements run
  * with the rest of the migration, in order. A `knex.schema` builder is only filled too: await it
@@ -49,7 +49,7 @@ export const createOutboxTables = async (
   await migrate(target, generateOutboxSql(options).up)
 }
 
-/** Drops what `createOutboxTables` created, with every task in it. */
+/** Drops what `createOutboxTables` created, with every task and every processed message in it. */
 export const dropOutboxTables = async (
   target: MigrationTarget,
   options: LucidOutboxSchemaOptions = {},

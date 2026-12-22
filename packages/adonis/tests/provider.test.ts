@@ -1,7 +1,9 @@
 import {
   createMemoryAdapter,
   createMemoryDeliveryStore,
+  createMemoryInboxStore,
   OutboxFence,
+  OutboxInbox,
   OutboxOverview,
   OutboxService,
   OutboxWorker,
@@ -26,7 +28,13 @@ const failingTasks = {
 const memoryDriver = () => {
   const adapter = createMemoryAdapter<ExtraColumns>()
 
-  return { adapter, driver: drivers.custom(async () => ({ adapter })) }
+  const inboxStore = createMemoryInboxStore(adapter.database)
+
+  return {
+    adapter,
+    inboxStore,
+    driver: drivers.custom(async () => ({ adapter, inboxStore })),
+  }
 }
 
 describe('container bindings', () => {
@@ -99,11 +107,13 @@ describe('container bindings', () => {
     await expect(app.container.make('outbox.worker')).resolves.toBe(operations.worker)
     await expect(app.container.make('outbox.fence')).resolves.toBe(operations.fence)
     await expect(app.container.make('outbox.overview')).resolves.toBe(operations.overview)
+    await expect(app.container.make('outbox.inbox')).resolves.toBe(operations.inbox)
 
     expect(operations.outbox).toBeInstanceOf(OutboxService)
     expect(operations.worker).toBeInstanceOf(OutboxWorker)
     expect(operations.fence).toBeInstanceOf(OutboxFence)
     expect(operations.overview).toBeInstanceOf(OutboxOverview)
+    expect(operations.inbox).toBeInstanceOf(OutboxInbox)
 
     await operations.outbox.record({ ...mail, key: 'a' })
 
@@ -164,6 +174,60 @@ describe('container bindings', () => {
     const app = await createApp({ outbox: null })
 
     await expect(app.container.make('outbox')).rejects.toThrow('node ace configure adonis-outbox')
+  })
+})
+
+describe('the inbox', () => {
+  const event = { consumer: 'stripe', messageId: 'evt_1' }
+
+  test('files a message with the task its handling records, once', async () => {
+    const { adapter, driver, inboxStore } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const { inbox, outbox } = await app.container.make(Operations)
+
+    const receive = () =>
+      adapter.transaction((tx) =>
+        inbox.processInTransaction(tx, {
+          ...event,
+          run: () => outbox.recordIn(tx, { ...mail, key: 'a' }),
+        }),
+      )
+
+    await expect(receive()).resolves.toMatchObject({ duplicate: false, value: { created: true } })
+    await expect(receive()).resolves.toStrictEqual({ duplicate: true })
+
+    expect(adapter.tasks()).toHaveLength(1)
+    expect(inboxStore.messages()).toMatchObject([event])
+  })
+
+  test('purges by the batches of the options', async () => {
+    const { driver, inboxStore } = memoryDriver()
+    const purge = vi.spyOn(inboxStore, 'purge')
+    const app = await createApp({ outbox: { driver, options: { purgeBatchSize: 7 } } })
+    const inbox = await app.container.make('outbox.inbox')
+    const processedBefore = new Date()
+
+    await expect(inbox.purge({ processedBefore })).resolves.toBe(0)
+    expect(purge).toHaveBeenCalledExactlyOnceWith({ limit: 7, processedBefore })
+  })
+
+  test('is only refused when used, with a driver that has none', async () => {
+    const adapter = createMemoryAdapter<ExtraColumns>()
+    const app = await createApp({ outbox: { driver: drivers.custom(() => ({ adapter })) } })
+    const outbox = await app.container.make('outbox')
+    const inbox = await app.container.make('outbox.inbox')
+    const run = vi.fn<() => void>()
+
+    await expect(outbox.record({ ...mail, key: 'a' })).resolves.toMatchObject({ created: true })
+
+    const refused = { code: 'E_INBOX_NOT_CONFIGURED' }
+
+    await expect(inbox.process({ ...event, run })).rejects.toMatchObject(refused)
+    await expect(
+      adapter.transaction((tx) => inbox.processInTransaction(tx, { ...event, run })),
+    ).rejects.toMatchObject(refused)
+    await expect(inbox.purge({ processedBefore: new Date() })).rejects.toMatchObject(refused)
+    expect(run).not.toHaveBeenCalled()
   })
 })
 
@@ -384,6 +448,7 @@ describe('warmup', () => {
     const resolver = vi.fn<() => Promise<{ adapter: OutboxAdapter; listenUrl: string }>>()
     const switches = vi.fn<() => any>()
     let state: string | undefined
+    let received: unknown
 
     const app = await createApp({
       warmup: true,
@@ -392,6 +457,14 @@ describe('warmup', () => {
         const outbox = await service.container.make('outbox')
 
         ;({ state } = await outbox.record({ ...mail, key: 'preloaded' }))
+
+        const inbox = await service.container.make('outbox.inbox')
+
+        received = await inbox.process({
+          consumer: 'stripe',
+          messageId: 'evt_1',
+          run: () => 'handled',
+        })
       },
     })
 
@@ -400,6 +473,7 @@ describe('warmup', () => {
     await app.terminate()
 
     expect(state).toBe('QUEUED')
+    expect(received).toStrictEqual({ duplicate: false, value: 'handled' })
     expect(resolver).not.toHaveBeenCalled()
     expect(switches).not.toHaveBeenCalled()
   })
@@ -463,11 +537,13 @@ test('the provider only needs the container to register', () => {
     OutboxWorker,
     OutboxFence,
     OutboxOverview,
+    OutboxInbox,
   ])
   expect(alias.mock.calls).toStrictEqual([
     ['outbox', OutboxService],
     ['outbox.worker', OutboxWorker],
     ['outbox.fence', OutboxFence],
     ['outbox.overview', OutboxOverview],
+    ['outbox.inbox', OutboxInbox],
   ])
 })

@@ -14,6 +14,8 @@ export interface TransactionSource<TTx> {
 /** The part of a `Knex` instance or a `Knex.Transaction` this package uses. */
 export interface KnexLike extends TransactionSource<any> {
   raw: (statement: string, bindings: any) => PromiseLike<any>
+  /** True on a `Knex.Transaction`, nested ones included. */
+  isTransaction?: boolean
 }
 
 /** The part of a Lucid `QueryClientContract`: what `db.connection()` returns. */
@@ -62,6 +64,14 @@ const isQueryClient = (client: LucidClient): client is LucidQueryClientLike =>
 /** A Knex instance is a function, and a Lucid client never is. */
 const isDatabase = (client: LucidClient): client is LucidDatabaseLike =>
   typeof client !== 'function' && 'connection' in client
+
+/**
+ * Whether the client is a transaction of Knex or Lucid. Both mark theirs with `isTransaction`. It
+ * never asks a Lucid database for its connection, which would open one.
+ */
+export const isTransactionClient = (client: LucidClient): boolean =>
+  ('isTransaction' in client && client.isTransaction === true) ||
+  (isTransaction(client) && client.knexClient.isTransaction === true)
 
 /** The Knex client that writes behind any client. Read each time, because Lucid connects lazily. */
 export const knexOf = (client: LucidClient): KnexLike => {

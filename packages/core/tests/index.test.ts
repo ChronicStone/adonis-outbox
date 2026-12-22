@@ -9,9 +9,11 @@ test('exposes the package entry point', () => {
     OutboxWorker: expect.any(Function),
     OutboxFence: expect.any(Function),
     OutboxOverview: expect.any(Function),
+    OutboxInbox: expect.any(Function),
     DeliveryRunner: expect.any(Function),
     createMemoryAdapter: expect.any(Function),
     createMemoryDeliveryStore: expect.any(Function),
+    createMemoryInboxStore: expect.any(Function),
   })
 })
 
@@ -42,6 +44,7 @@ test('ships its timings as defaults', () => {
     workerStaleMs: 60_000,
     workerRetentionMs: 86_400_000,
     standingRetryCapMs: 3_600_000,
+    retryJitter: 0,
     settledRetentionMs: 30 * 86_400_000,
     failedRetentionMs: 180 * 86_400_000,
     purgeBatchSize: 1000,

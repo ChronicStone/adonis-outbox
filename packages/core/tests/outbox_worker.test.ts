@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'vite-plus/test'
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 import {
   createMemoryAdapter,
   DEFAULT_RETRY_LADDER_MS,
@@ -202,6 +202,24 @@ describe('running a task', () => {
     await setup.worker.processDue({ now: at(10) })
 
     expect(setup.only().state).toBe('FAILED')
+  })
+
+  test('spreads its retries with `retryJitter`', async () => {
+    const setup = outbox(
+      mail(async () => taskRetry({ code: 'DOWN' })),
+      { options: { retryJitter: 0.25 } },
+    )
+
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+
+    try {
+      await setup.service.record({ ...base, kind: 'mail', key: '1' }, { now: NOW })
+      await setup.worker.processDue({ now: NOW })
+    } finally {
+      random.mockRestore()
+    }
+
+    expect(setup.only()).toMatchObject({ state: 'QUEUED', runAt: at(45_000) })
   })
 
   test('cuts a long error, after the telemetry made it safe', async () => {

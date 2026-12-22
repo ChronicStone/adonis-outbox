@@ -21,10 +21,10 @@ Postgres-backed applications frequently outgrow Redis-based background queues be
 adonis-outbox/
 ├── packages/
 │   ├── core/        # @adonis-outbox/core    — Framework-agnostic Postgres outbox engine
-│   ├── drizzle/     # @adonis-outbox/drizzle — Extensible Drizzle ORM schema, adapter & DeliveryStore
-│   ├── lucid/       # @adonis-outbox/lucid   — AdonisJS Lucid / Knex adapter, DDL & DeliveryStore
+│   ├── drizzle/     # @adonis-outbox/drizzle — Extensible Drizzle ORM schema, adapter, DeliveryStore & InboxStore
+│   ├── lucid/       # @adonis-outbox/lucid   — AdonisJS Lucid / Knex adapter, DDL, DeliveryStore & InboxStore
 │   └── adonis/      # adonis-outbox          — Umbrella package + native AdonisJS v7 provider & Ace commands
-├── docs/            # Guides (getting started, Drizzle, Lucid, DeliveryRunner, worker lanes, observability, existing tables)
+├── docs/            # Guides (getting started, Drizzle, Lucid, DeliveryRunner, inbox, worker lanes, observability, existing tables)
 ├── playground/      # Runnable end-to-end example
 └── rfcs/            # Architecture RFCs
 ```
@@ -86,7 +86,7 @@ export type TaskClock =
 - Inside `handler.run(task, ctx)`: `task.payload` is typed as `StandardSchemaV1.InferOutput<TPayload>` (validated on read without colliding with internal sticky keys like `accepted`/`refused`), and `taskDone(...)` / `taskAgain(...)` / `taskRetry(...)` type-check `result` against `StandardSchemaV1.InferInput<TResult>`.
 - Inside `onSettledInTx` / `onSettled`: `task.payload` and `task.result` are typed as their validated `Output` types; the return value of `onSettledInTx` flows directly as typed `txResult` into `onSettled`.
 - Supports both lazy class modules `() => Promise<{ default: TaskHandlerConstructor }>` (resolved via pluggable `HandlerResolver`, e.g., AdonisJS `app.container.make`) and direct handler objects / functions. `markLazyHandler(loader)` tags a loader with `Symbol.for('adonis-outbox.lazy-handler')`, so `requeue` and `abandon` find it without reading its source, which some builds drop (`bun build --aot --no-compile-function-source`). An unmarked function is a loader only when its source is a function without parameters that starts with `import(...)`. Any other one is a handler, and `requeue` and `abandon` never call it.
-- Built-in `node:diagnostics_channel` tracing channels (`adonis_outbox.task.record`, `adonis_outbox.task.execute`, `adonis_outbox.task.settle`, `adonis_outbox.task.reclaim`, `adonis_outbox.delivery.run`) plus `createMemoryAdapter()` for fast unit testing.
+- Built-in `node:diagnostics_channel` tracing channels (`adonis_outbox.task.record`, `adonis_outbox.task.execute`, `adonis_outbox.task.settle`, `adonis_outbox.task.reclaim`, `adonis_outbox.delivery.run`, `adonis_outbox.inbox.process`) plus `createMemoryAdapter()`, `createMemoryDeliveryStore()` and `createMemoryInboxStore()` for fast unit testing.
 
 ### 3.3 Handler Lifecycle Contract
 
@@ -104,7 +104,7 @@ export interface TaskHandler<TTask = OutboxTask, TTx = any, TResult = any> {
 
 ### 3.4 Settlement State Machine (`settleTask`)
 
-Pure, deterministic state transitions:
+Pure, deterministic state transitions, but for the random part `retryJitter` gives to retry delays:
 
 | Outcome | Standing clock? | `dirty === true`? | Resulting state |
 | :--- | :--- | :--- | :--- |
@@ -126,10 +126,13 @@ A lost lease (`settleLostLease`) is `QUEUED` at `now` with the code `LEASE_LOST`
 
 Default retry ladder: `[1m, 5m, 30m, 2h, 6h, 12h, 24h]` (`DEFAULT_RETRY_LADDER_MS`). Default standing retry cap: `1h`.
 
+`retryJitter` (default `0`, from `0` to below `1`) is the random share of a `RETRY` or standing `FAIL` delay: the task comes back after `delay * (1 - retryJitter + random() * retryJitter)`, so never later than the ladder says. It applies after `standingRetryCapMs` and before `nextClockRun`. `taskAgain`, `taskWait`, `dirty` and `LEASE_LOST` are exact. `settleTask` takes `random` as an input, so tests are deterministic.
+
 ### 3.5 `OutboxService` API
 
 Explicit transactional recording & coordination:
 - `record(input, { tx? })`, `recordIn(tx, input)`, `recordStandalone(input)`
+- **Transaction guard:** `recordIn` with something that is not a transaction, and `record`, `recordMany` or `release` with a `tx` that is not one, throw `OutboxTransactionRequiredError` (`E_OUTBOX_TRANSACTION_REQUIRED`) before any SQL. `null` and, for `recordIn`, `undefined` are always refused. The rest is up to the optional `isTransaction(tx)` of the adapter: Drizzle checks for its transaction class, Lucid for `isTransaction` or a Knex transaction, the memory adapter for its own. An adapter without it is trusted. `{ tx: undefined }` means that no `tx` was given.
 - `recordMany(inputs, { tx? })` — deduplicates `(kind, key)` within the batch (earliest `runAt`, latest `payload`, coalescing extra columns), sorts the whole batch by `(kind, key)` so that two concurrent batches lock rows in the same order, chunks into `recordBatchSize` (default `500`), returns the tasks in the order of the caller, wraps standalone multi-batch writes in a single transaction, preserves `stickyPayloadKeys` (`['accepted', 'refused']` by default) on conflict update, emits `pg_notify` (inside `tx` when transactional; caught & warned when standalone). A kind that is not in the registry throws `E_TASK_KIND_UNKNOWN`, here and in `OutboxWorker.start`.
 - `recordMissing(findMissing, { batchSize? })` — paginated reconciliation loop.
 - `release(filter, { tx? })` — wakes `QUEUED` tasks with `waitReason IS NOT NULL AND runAt > now` and marks `RUNNING` tasks `dirty = true`. Supports `kind`, `keys`, `subjectType`, `subjectIds`, and extensible `extraFilters`, keyed by extra column with one value or a list (e.g., `{ orgId: [first, second], siteId }`). `null` matches rows without a value. Notifies the workers when it released something.
@@ -148,7 +151,7 @@ Explicit transactional recording & coordination:
 - **Expired Lease Reclamation (`reclaimExpired`):** `FOR UPDATE SKIP LOCKED` on expired `RUNNING` rows, in batches of `reclaimBatchSize` (default `500`), each one a transaction with its own hooks; fails exhausted non-standing tasks, re-queues others, records `LEASE_LOST` attempt with the lost `workerId`, triggers transactional hooks and post-commit `abandon`.
 - **`LISTEN` / `NOTIFY` + Polling Fallback:** dedicated `pg.Client` with exponential backoff reconnect and forced socket destruction on `stop()` even mid-handshake. `listenApplicationName` (default `adonis-outbox-listen`) names the connection in `pg_stat_activity`. Polling remains the correctness guarantee.
 - **Polling steps:** presence, clocks, reclaim, backlog and tasks each run in isolation: one that fails is tried again at the next poll and never holds the others back. An outage of a step, or of `LISTEN`, is reported once when it starts and once when it ends, through `telemetry.log` and `runWithEvent`.
-- **Option checks:** `concurrency`, `heartbeatMs`, `fenceMarginMs` and every `clock` are validated in the constructor (`E_OUTBOX_OPTIONS`, `E_TASK_CLOCK_INVALID`).
+- **Option checks:** `concurrency`, `heartbeatMs`, `fenceMarginMs`, `retryJitter` and every `clock` are validated in the constructor (`E_OUTBOX_OPTIONS`, `E_TASK_CLOCK_INVALID`).
 - **Stopping:** `stop()` deletes the presence row first, so other lanes stop deferring at once, then waits for the running handlers.
 - **Worker Lanes / Specialized Pools:** workers announce `lanes: string[]` in `outbox_worker`. A worker claims only its `kinds`, but does the shared work for the whole registry it was built with (standing clocks, backlog sampling, reclaiming/abandoning lost tasks). There is no option for the known kinds: every worker gets the same registry. It supports `deferWhenOnline: Array<{ lane: string; kinds: readonly string[] }>` so general workers yield specialized kinds (e.g., a `builds` lane) while a specialized worker is online and automatically fail over when it goes stale.
 - **Switches (`SwitchProvider`):** `{ enabledKeys(): Promise<Set<string>> }` with TTL cache (`switchCacheMs`, bypassed on synchronous `processDue`).
@@ -162,9 +165,24 @@ Separates external delivery from database transactions while eliminating duplica
 4. `settle`: fenced by `claimToken`, resolves remaining in-flight recipients as `DELIVERY_UNCERTAIN`, and closes the delivery as `SENT`, `SKIPPED`, or `FAILED`. With only `remaining` messages left it goes back to `PLANNED`, and the task runs again without spending a retry if the run got through at least one. A skipped plan leaves uncertain recipients as they are and closes the delivery as `FAILED` with `DELIVERY_UNCERTAIN`.
 5. `reset({ id, tx })`: operator requeue hook resetting failed/uncertain deliveries & recipients back to `PLANNED`/`PENDING` with `attemptCount = 0`, never touching `SENT`, `SKIPPED`, or actively leased `PROCESSING` rows.
 
-### 3.8 Adapter & Hook Interfaces
+### 3.8 `OutboxInbox` Primitive
+
+The inbound counterpart of the outbox: each message received from outside is processed once per `(consumer, messageId)`.
+
+```ts
+export type InboxProcessResult<TResult> = { duplicate: false; value: TResult } | { duplicate: true }
+```
+
+- `processInTransaction(tx, { consumer, messageId, now?, run })` — exactly once for what `run` writes with `tx`. It claims the message with `INSERT … ON CONFLICT DO NOTHING RETURNING` in the transaction of the caller, then calls `run`. The primary key serializes concurrent deliveries: the second waits for the first transaction, answers `{ duplicate: true }` when it committed, and claims and runs when it rolled back. An error of `run` must leave the transaction, so the claim rolls back with it. It has the transaction guard of 3.5.
+- `process({ consumer, messageId, now?, run })` — at least once, for work without effects in Postgres. It looks the message up, calls `run`, then files it. Two concurrent deliveries may both run.
+- `purge({ processedBefore, batchSize? })` — deletes expired messages oldest first, in batches of `purgeBatchSize`, with `FOR UPDATE SKIP LOCKED`, and returns how many. Nothing calls it by itself.
+- A blank `consumer` or `messageId`, and a batch size that is not a positive integer, throw `E_INBOX_INVALID_INPUT`.
+- Each call is traced on `adonis_outbox.inbox.process` with `{ consumer, messageId, transactional, duplicate }`.
+
+### 3.9 Adapter & Hook Interfaces
 
 - **`OutboxAdapter<TTask, TTx, TExtraInput, TExtraFilters>`**: database abstraction implemented by `@adonis-outbox/drizzle` and `@adonis-outbox/lucid`.
+- **`InboxStore<TTx>`**: `isTransaction?(tx)`, `claim(tx, message)`, `has(message)`, `record(message)` and `purge({ processedBefore, limit })`. It is separate from `OutboxAdapter`, so an adapter written before the inbox is still complete.
 - **`OutboxLifecycleHooks<TTask, TTx>`**:
   - `onSettledInTx(tx, context)` / `onSettled(context)`
   - `onReclaimedInTx(tx, context)` / `onReclaimed(context)`
@@ -174,7 +192,7 @@ Separates external delivery from database transactions while eliminating duplica
 
 ## 4. Extensible Drizzle Schema (`@adonis-outbox/drizzle`) & Existing Tables
 
-`createOutboxSchema(options)` builds the three Drizzle `pgTable` definitions (`tasks`, `taskAttempts`, `taskWorkers`) and both `pgEnum` definitions (`taskStateEnum`, `taskAttemptOutcomeEnum`) with full extensibility:
+`createOutboxSchema(options)` builds the four Drizzle `pgTable` definitions (`tasks`, `taskAttempts`, `taskWorkers`, `inbox`) and both `pgEnum` definitions (`taskStateEnum`, `taskAttemptOutcomeEnum`) with full extensibility:
 
 ```ts
 const outboxSchema = createOutboxSchema({
@@ -203,6 +221,8 @@ const outboxSchema = createOutboxSchema({
 
 `actorColumnName` names the attempt column that holds the operator, and `extraAttemptColumns` gives it its foreign key. The adapter's `actorColumn` option defaults to it.
 
+`inbox` (`outbox_inbox`, or `tableNames.inbox`) has `consumer`, `messageId` and `processedAt`, the primary key `(consumer, messageId)` and an index on `processedAt`. Only `OutboxInbox` reads it. An application that does not export it gets no migration for it, and the adapter, the worker and the provider work without the table. `OutboxSchema['inbox']` is optional, so a schema written before it is still accepted.
+
 Tables of this shape need one additive change:
 
 ```sql
@@ -224,6 +244,7 @@ ALTER TABLE "task_worker" ADD COLUMN "lanes" text[] DEFAULT '{}'::text[] NOT NUL
 | A dedicated worker, announced by a boolean flag | `lanes` in `defineConfig`: one lane with `kinds` and `concurrency: 1`, and a general one with `exclude` + `deferWhenOnline`, run with `outbox:run --lane=<name>` |
 | Failure alerts, requester notices, auto-resolution | `hooks.onSettledInTx` + `hooks.onSettled` + `hooks.onReclaimedInTx` + `hooks.onReclaimed` |
 | Spans, wide events, error sanitizing, redaction | `telemetry`, with `sanitizeError` and `redactOutcome` |
+| Webhooks & broker messages delivered more than once | `OutboxInbox` + the `inbox` table, exported when it is used |
 | Single-row & per-recipient deliveries | `DeliveryRunner` + `createDrizzleDeliveryStore` |
 | Synchronous acceptance racing an asynchronous refusal | `OutboxService.accept()` & `OutboxService.refuse()` |
 | A lease check before external writes | `OutboxFence` + `context.fence()` |
@@ -235,10 +256,11 @@ ALTER TABLE "task_worker" ADD COLUMN "lanes" text[] DEFAULT '{}'::text[] NOT NUL
   - `createLucidAdapter({ db, ... })`, where `db` is AdonisJS Lucid's `Database`, a `QueryClientContract`, or a raw `Knex` instance. Transactions may come from Lucid or from Knex.
   - `createOutboxTables(schema, options?)` & `dropOutboxTables(schema, options?)` migration helpers + `generateOutboxSql(options?)` DDL generator.
   - `createLucidDeliveryStore({ db, deliveries, recipients?, ... })` for Lucid-based `DeliveryRunner` usage.
+  - `createLucidInboxStore({ db, ... })`, with the options of `createOutboxTables`, for `OutboxInbox`. `createOutboxTables` only creates what is missing, so calling it again adds the inbox table to existing ones.
 - **`adonis-outbox`** (`packages/adonis`) provides:
-  - `defineConfig({ driver, tasks, switches, hooks, telemetry, options, lanes })` for `config/outbox.ts`, with `drivers.drizzle`, `drivers.lucid`, `drivers.memory` and `drivers.custom`. `InferOutboxConfig` types the services from it.
+  - `defineConfig({ driver, tasks, switches, hooks, telemetry, options, lanes })` for `config/outbox.ts`, with `drivers.drizzle`, `drivers.lucid`, `drivers.memory` and `drivers.custom`. A driver resolves to `{ adapter, inboxStore?, listenUrl? }`. Without an `inboxStore`, the application boots and only using the inbox throws `E_INBOX_NOT_CONFIGURED`. `InferOutboxConfig` types the services from it.
   - `lazyHandler(() => import('#tasks/...'))`, which cuts the type circularity between the registry and handlers typed from it with `TaskHandlerOf<'kind'>`, and marks the loader with `markLazyHandler`.
-  - `OutboxProvider` registering `OutboxService`, `OutboxWorker`, `OutboxFence` and `OutboxOverview` as singletons in AdonisJS v7's IoC container, with the aliases `outbox`, `outbox.worker`, `outbox.fence`, and `outbox.overview`. `@inject()` on a class and `make` on a name give the same instance. It uses `app.container.make(Handler)` to resolve class-based handlers with `@inject()`. `adonis-outbox/services/main` exports the four as `outbox`, `outboxWorker`, `outboxFence` and `outboxOverview`.
+  - `OutboxProvider` registering `OutboxService`, `OutboxWorker`, `OutboxFence`, `OutboxOverview` and `OutboxInbox` as singletons in AdonisJS v7's IoC container, with the aliases `outbox`, `outbox.worker`, `outbox.fence`, `outbox.overview`, and `outbox.inbox`. `@inject()` on a class and `make` on a name give the same instance. It uses `app.container.make(Handler)` to resolve class-based handlers with `@inject()`. `adonis-outbox/services/main` exports the five as `outbox`, `outboxWorker`, `outboxFence`, `outboxOverview` and `outboxInbox`.
   - `OutboxRecordInput<'kind'>` (`adonis-outbox/types`), what `record` takes for a kind of the registered configuration.
   - AdonisJS events: `outbox:recorded`, `outbox:settled`, `outbox:reclaimed`, `outbox:exhausted`, `outbox:cancelled`.
   - Ace commands:

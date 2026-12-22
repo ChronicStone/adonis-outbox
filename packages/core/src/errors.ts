@@ -2,6 +2,8 @@ import { isObject } from './json.js'
 
 export { OutboxError } from './errors/outbox_error.js'
 
+export { OutboxTransactionRequiredError } from './errors/outbox_transaction_required_error.js'
+
 export { OutboxValidationError } from './errors/outbox_validation_error.js'
 
 export type { OutboxValidationPhase } from './errors/outbox_validation_error.js'

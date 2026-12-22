@@ -1,4 +1,5 @@
 import type {
+  InboxMessage,
   JsonRecord,
   OutboxTask,
   OutboxTaskColumns,
@@ -31,6 +32,7 @@ export interface OutboxSchemaLike {
   readonly tasks: DrizzleTableLike<OutboxTaskColumns>
   readonly taskAttempts: DrizzleTableLike
   readonly taskWorkers: DrizzleTableLike
+  readonly inbox?: DrizzleTableLike<InboxMessage & { processedAt: Date }>
   readonly actorColumn: string
 }
 

@@ -23,6 +23,8 @@ export default class extends BaseSchema {
 
 With `this.schema`, the statements are queued with the rest of the migration and run in order. `dropOutboxTables` drops every task with the tables.
 
+The fourth table, `outbox_inbox`, is only for [`OutboxInbox`](./inbox.md). An app whose migration ran before it existed works without it, until it [adds it](./inbox.md#add-it-to-an-app-that-already-has-the-outbox).
+
 ## Your own columns
 
 The migration and the driver must agree on the names, so write the options once. `as const` keeps the types of the columns.
@@ -80,14 +82,14 @@ declare module 'adonis-outbox/types' {
 
 A column is `account_id` in the database and `accountId` in your code. `sqlType` and `defaultSql` are written in the migration as they are, so never build them from user input.
 
-| Option             | Default                                               | What it does                                                                               |
-| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `schemaName`       | the `search_path` of the connection                   | The Postgres schema the tables live in. It must exist.                                     |
-| `tableNames`       | `outbox_task`, `outbox_task_attempt`, `outbox_worker` | Names the tables. Index names start with them.                                             |
-| `enumNames`        | `outbox_task_state`, `outbox_task_attempt_outcome`    | Names the enums.                                                                           |
-| `idDefaultSql`     | `gen_random_uuid()`                                   | Default of the ids. `uuidv7()` needs Postgres 18.                                          |
-| `columnNaming`     | `snake_case`                                          | `camelCase` keeps the property names as column names.                                      |
-| `extraTaskColumns` | none                                                  | Your own task columns. One that is not nullable needs a default if any kind has a `clock`. |
+| Option             | Default                                                               | What it does                                                                               |
+| ------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `schemaName`       | the `search_path` of the connection                                   | The Postgres schema the tables live in. It must exist.                                     |
+| `tableNames`       | `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox` | Names the tables. Index names start with them.                                             |
+| `enumNames`        | `outbox_task_state`, `outbox_task_attempt_outcome`                    | Names the enums.                                                                           |
+| `idDefaultSql`     | `gen_random_uuid()`                                                   | Default of the ids. `uuidv7()` needs Postgres 18.                                          |
+| `columnNaming`     | `snake_case`                                                          | `camelCase` keeps the property names as column names.                                      |
+| `extraTaskColumns` | none                                                                  | Your own task columns. One that is not nullable needs a default if any kind has a `clock`. |
 
 The driver also takes:
 

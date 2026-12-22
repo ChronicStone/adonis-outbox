@@ -1,6 +1,6 @@
 # @adonis-outbox/lucid
 
-The Lucid and Knex adapter, migrations and delivery store of [adonis-outbox](https://github.com/ChronicStone/adonis-outbox), a transactional outbox and background worker on Postgres.
+The Lucid and Knex adapter, migrations, delivery store and inbox store of [adonis-outbox](https://github.com/ChronicStone/adonis-outbox), a transactional outbox and background worker on Postgres.
 
 **In an AdonisJS app, install [`adonis-outbox`](https://npmjs.com/package/adonis-outbox) instead** and import from `adonis-outbox/lucid`.
 
@@ -31,6 +31,7 @@ export const worker = new OutboxWorker({ registry, adapter })
 `db` can also be the Lucid `db` service, or one of its connections.
 
 - [Use it with Lucid](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/lucid.md)
+- [Inbox](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/inbox.md), for webhooks and messages that arrive twice
 
 ## License
 

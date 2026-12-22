@@ -51,6 +51,55 @@ describe('the clients an application may hold', () => {
     expect(await keys()).toStrictEqual(['kept'])
   })
 
+  it.each([
+    ['a Knex instance', db],
+    ['the Lucid database', lucid],
+    ['a Lucid connection', lucid.connection('reporting')],
+  ])('%s is refused where a transaction is due', async (_name, client) => {
+    const service = new OutboxService({
+      registry,
+      adapter: createLucidAdapter({ db: client, schemaName }),
+    })
+
+    const refusal = { code: 'E_OUTBOX_TRANSACTION_REQUIRED' }
+
+    for (const tx of [client, undefined, null] as any[]) {
+      await expect(service.recordIn(tx, record('refused'))).rejects.toMatchObject(refusal)
+    }
+
+    const tx: any = client
+
+    await expect(service.record(record('refused'), { tx })).rejects.toMatchObject(refusal)
+    await expect(service.recordMany([record('refused')], { tx })).rejects.toMatchObject(refusal)
+    await expect(service.release({ kind: 'mail' }, { tx })).rejects.toMatchObject(refusal)
+    expect(await keys()).toStrictEqual([])
+
+    await service.recordStandalone(record('standalone'))
+
+    expect(await keys()).toStrictEqual(['standalone'])
+  })
+
+  it('tells a transaction without asking Lucid for a connection', async () => {
+    const lazy = new FakeLucidDatabase(db)
+    const { isTransaction } = createLucidAdapter({ db: lazy, schemaName })
+    const client: any = lazy
+
+    expect(isTransaction?.(client)).toBeFalsy()
+    expect(lazy.connected).toStrictEqual([])
+  })
+
+  it('takes a nested Knex transaction, and a client that only has its Knex one', async () => {
+    const adapter = createLucidAdapter<any>({ db, schemaName })
+    const service = new OutboxService({ registry, adapter })
+
+    await db.transaction(async (trx) => {
+      await trx.transaction((nested) => service.recordIn(nested, record('nested')))
+      await service.recordIn({ knexClient: trx }, record('wrapped'))
+    })
+
+    expect(await keys()).toStrictEqual(['nested', 'wrapped'])
+  })
+
   it('gives handlers and hooks the transaction of the client', async () => {
     const withLucid = createLucidAdapter({ db: lucid, schemaName })
     const withKnex = createLucidAdapter({ db, schemaName })

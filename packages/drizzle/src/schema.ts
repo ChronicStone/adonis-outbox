@@ -9,6 +9,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -99,11 +100,19 @@ const workerColumns = () => ({
     .default(sql`'{}'::text[]`),
 })
 
+const inboxColumns = () => ({
+  consumer: text().notNull(),
+  messageId: text().notNull(),
+  processedAt: timestamptz().notNull().defaultNow(),
+})
+
 type CoreTaskColumns = ReturnType<typeof taskColumns>
 
 type CoreAttemptColumns = ReturnType<typeof attemptColumns>
 
 type CoreWorkerColumns = ReturnType<typeof workerColumns>
+
+type InboxColumns = ReturnType<typeof inboxColumns>
 
 type ActorColumn = ReturnType<typeof actorColumn>
 
@@ -129,11 +138,16 @@ export type OutboxTable<
   isAlias: false
 }>
 
+/** The messages each consumer of `OutboxInbox` has processed. */
+export type OutboxInboxTable<TName extends string = string> = OutboxTable<TName, InboxColumns>
+
 /** What the adapter needs from a schema, whatever columns the application added to it. */
 export interface OutboxSchema {
   readonly tasks: OutboxTable<string, CoreTaskColumns>
   readonly taskAttempts: OutboxTable<string, CoreAttemptColumns>
   readonly taskWorkers: OutboxTable<string, CoreWorkerColumns>
+  /** Only `createDrizzleInboxStore` reads it: the adapter runs on a schema without it. */
+  readonly inbox?: OutboxInboxTable
   readonly taskStateEnum: OutboxTaskStateEnum
   readonly taskAttemptOutcomeEnum: OutboxAttemptOutcomeEnum
   /** The column of `taskAttempts` that names the operator. */
@@ -149,10 +163,12 @@ export interface ExtendedOutboxSchema<
   TExtraTask extends OutboxColumnBuilders,
   TExtraAttempt extends OutboxColumnBuilders,
   TExtraWorker extends OutboxColumnBuilders,
+  TInbox extends string = 'outbox_inbox',
 > extends Pick<OutboxSchema, 'taskAttemptOutcomeEnum' | 'taskStateEnum'> {
   readonly tasks: OutboxTable<TTasks, CoreTaskColumns & TExtraTask>
   readonly taskAttempts: OutboxTable<TAttempts, AttemptColumns<TActorColumn, TExtraAttempt>>
   readonly taskWorkers: OutboxTable<TWorkers, CoreWorkerColumns & TExtraWorker>
+  readonly inbox: OutboxInboxTable<TInbox>
   readonly actorColumn: TActorColumn
 }
 
@@ -168,9 +184,10 @@ export interface OutboxSchemaOptions<
   TExtraTask extends OutboxColumnBuilders = NoColumns,
   TExtraAttempt extends OutboxColumnBuilders = NoColumns,
   TExtraWorker extends OutboxColumnBuilders = NoColumns,
+  TInbox extends string = 'outbox_inbox',
 > {
   /** Index names start with the name of their table. */
-  tableNames?: { tasks?: TTasks; attempts?: TAttempts; workers?: TWorkers }
+  tableNames?: { tasks?: TTasks; attempts?: TAttempts; workers?: TWorkers; inbox?: TInbox }
   enumNames?: { state?: string; outcome?: string }
   /** Default of the task and attempt ids. Defaults to `gen_random_uuid()`. */
   idDefault?: SQL
@@ -211,6 +228,7 @@ type CreateOutboxSchema = <
   TExtraTask extends OutboxColumnBuilders = NoColumns,
   TExtraAttempt extends OutboxColumnBuilders = NoColumns,
   TExtraWorker extends OutboxColumnBuilders = NoColumns,
+  const TInbox extends string = 'outbox_inbox',
 >(
   options?: OutboxSchemaOptions<
     TTasks,
@@ -219,7 +237,8 @@ type CreateOutboxSchema = <
     TActorColumn,
     TExtraTask,
     TExtraAttempt,
-    TExtraWorker
+    TExtraWorker,
+    TInbox
   >,
 ) => ExtendedOutboxSchema<
   // Only the options say what a schema holds, never the place it is given to.
@@ -229,12 +248,13 @@ type CreateOutboxSchema = <
   NoInfer<TActorColumn>,
   NoInfer<TExtraTask>,
   NoInfer<TExtraAttempt>,
-  NoInfer<TExtraWorker>
+  NoInfer<TExtraWorker>,
+  NoInfer<TInbox>
 >
 
 /** The options without the types of the application's columns. */
 interface AnyOutboxSchemaOptions {
-  tableNames?: { tasks?: string; attempts?: string; workers?: string }
+  tableNames?: { tasks?: string; attempts?: string; workers?: string; inbox?: string }
   enumNames?: { state?: string; outcome?: string }
   idDefault?: SQL
   actorColumnName?: string
@@ -253,9 +273,18 @@ interface AnyOutboxSchemaOptions {
  * export const outboxSchema = createOutboxSchema({
  *   extraTaskColumns: { accountId: uuid().references(() => accounts.id) },
  * })
- * export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutcomeEnum } =
- *   outboxSchema
+ * export const {
+ *   tasks,
+ *   taskAttempts,
+ *   taskWorkers,
+ *   inbox,
+ *   taskStateEnum,
+ *   taskAttemptOutcomeEnum,
+ * } = outboxSchema
  * ```
+ *
+ * `inbox` is only for `OutboxInbox`. An application that does not use it can leave it out: its table
+ * is then never created, and nothing misses it.
  */
 // TypeScript cannot follow the spread of a generic column map, so `CreateOutboxSchema` restates what
 // the options say and the body is checked against `OutboxSchema`.
@@ -265,6 +294,7 @@ export const createOutboxSchema: CreateOutboxSchema = (
   const tasksName = options.tableNames?.tasks ?? 'outbox_task'
   const attemptsName = options.tableNames?.attempts ?? 'outbox_task_attempt'
   const workersName = options.tableNames?.workers ?? 'outbox_worker'
+  const inboxName = options.tableNames?.inbox ?? 'outbox_inbox'
   const actorColumnName = options.actorColumnName ?? 'actorId'
   const idDefault = options.idDefault ?? sql`gen_random_uuid()`
   const taskStateEnum = pgEnum(options.enumNames?.state ?? 'outbox_task_state', TASK_STATES)
@@ -327,10 +357,16 @@ export const createOutboxSchema: CreateOutboxSchema = (
     (table) => [index(`${workersName}_seen_idx`).on(table.seenAt)],
   )
 
+  const inbox = pgTable(inboxName, inboxColumns(), (table) => [
+    primaryKey({ columns: [table.consumer, table.messageId] }),
+    index(`${inboxName}_processed_idx`).on(table.processedAt),
+  ])
+
   return {
     tasks,
     taskAttempts,
     taskWorkers,
+    inbox,
     taskStateEnum,
     taskAttemptOutcomeEnum,
     actorColumn: actorColumnName,

@@ -53,6 +53,10 @@ export interface SettleTaskInput {
   /** The ladder of a kind that declares none. */
   retryLadderMs?: readonly number[]
   standingRetryCapMs?: number
+  /** The random share of a retry delay, from 0 (the default) to below 1. */
+  retryJitter?: number
+  /** Gives a number from 0 to 1. Defaults to `Math.random`. */
+  random?: () => number
 }
 
 /** When a task runs again whatever its outcome says: it was recorded meanwhile, or it has a clock. */
@@ -88,6 +92,15 @@ const settleSuccess = (
     : { state: TASK_STATES.DONE, settledAt: now, code, lastOkAt: now, result }
 }
 
+/** The delay, less a random part of its `retryJitter` share. Never longer than the delay itself. */
+const jittered = (
+  delay: number,
+  { random = Math.random, retryJitter = 0 }: Pick<SettleTaskInput, 'random' | 'retryJitter'>,
+) =>
+  retryJitter > 0
+    ? Math.min(delay, Math.max(1, Math.round(delay * (1 - retryJitter + random() * retryJitter))))
+    : delay
+
 /** A failed run: the next step of the ladder, the next tick at the latest, or the end. */
 const settleFailure = (
   outcome: TaskRetryOutcome<any> | TaskFailOutcome,
@@ -105,7 +118,7 @@ const settleFailure = (
 
   if (clockRun) {
     const cap = input.standingRetryCapMs ?? DEFAULT_OUTBOX_OPTIONS.standingRetryCapMs
-    const delay = Math.min(retryDelayMs(task.attempts, ladder) ?? cap, cap)
+    const delay = jittered(Math.min(retryDelayMs(task.attempts, ladder) ?? cap, cap), input)
 
     return {
       state: TASK_STATES.QUEUED,
@@ -127,14 +140,17 @@ const settleFailure = (
     ? { state: TASK_STATES.FAILED, settledAt: now, ...failure }
     : {
         state: TASK_STATES.QUEUED,
-        runAt: new Date(now.getTime() + delay),
+        runAt: new Date(now.getTime() + jittered(delay, input)),
         attempts: task.attempts + 1,
         ...failure,
         ...kept,
       }
 }
 
-/** Where an outcome sends a task. Pure: the same input always gives the same settlement. */
+/**
+ * Where an outcome sends a task. Pure: the same input always gives the same settlement, unless
+ * `retryJitter` spreads its retries.
+ */
 export const settleTask = (input: SettleTaskInput): TaskSettlement => {
   const { task, outcome, definition, now } = input
   const clockRun = task.standing && definition.clock ? nextClockRun(definition.clock, now) : null

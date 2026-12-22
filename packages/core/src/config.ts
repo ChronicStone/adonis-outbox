@@ -56,6 +56,9 @@ export const resolveConfig = <TTask extends OutboxTask, TTx>(config: {
 }) => {
   const { registry } = config
   const options = resolveOutboxOptions(config.options)
+
+  assertRetryJitter(options)
+
   const telemetry = resolveTelemetry(config.telemetry)
   // The engine only knows rows. The registry's types are a promise its schemas keep.
   const hooks: OutboxLifecycleHooks<TTask, TTx, any, any> = config.hooks ?? {}
@@ -71,6 +74,16 @@ export const resolveConfig = <TTask extends OutboxTask, TTx>(config: {
       telemetry,
       resolveHandler: config.resolveHandler ?? newHandler,
     }),
+  }
+}
+
+/** Here and not in `resolveOutboxOptions`: the constants import nothing, so a browser can load them. */
+const assertRetryJitter = ({ retryJitter }: Pick<OutboxOptions, 'retryJitter'>) => {
+  // Written so that `NaN` is refused too.
+  if (!(retryJitter >= 0 && retryJitter < 1)) {
+    throw new OutboxError(`\`retryJitter\` must be at least 0 and below 1, not ${retryJitter}.`, {
+      code: 'E_OUTBOX_OPTIONS',
+    })
   }
 }
 

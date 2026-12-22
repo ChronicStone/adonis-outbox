@@ -3,9 +3,11 @@ import type {
   AnyTaskRegistry,
   CancelledContext,
   ExhaustedContext,
+  InboxStore,
   LaneDeferral,
   OutboxAdapter,
   OutboxFence,
+  OutboxInbox,
   OutboxLifecycleHooks,
   OutboxOptions,
   OutboxOverview,
@@ -40,6 +42,8 @@ export interface OutboxDriver<
   TExtraFilters extends object = Record<never, never>,
 > {
   adapter: OutboxAdapter<TTask, TTx, TExtraInput, TExtraFilters>
+  /** Where `OutboxInbox` keeps the messages it processed. Without it, only the inbox is refused. */
+  inboxStore?: InboxStore<TTx>
   /**
    * Postgres URL a worker listens on, so it claims a task as soon as it is recorded. It needs a
    * direct connection, not a transaction-mode pooler. Without it, workers only poll. A function is
@@ -177,6 +181,8 @@ export type RegisteredOutboxWorker = OutboxWorker<
   RegisteredExtraFilters
 >
 
+export type RegisteredOutboxInbox = OutboxInbox<RegisteredTx>
+
 export type RegisteredOutboxOverview = OutboxOverview<RegisteredTasks, RegisteredTaskRow>
 
 /** Any task of the application, narrowed by its `kind`. */
@@ -217,6 +223,7 @@ declare module '@adonisjs/core/types' {
     'outbox.worker': RegisteredOutboxWorker
     'outbox.fence': OutboxFence
     'outbox.overview': RegisteredOutboxOverview
+    'outbox.inbox': RegisteredOutboxInbox
   }
 
   interface EventsList {

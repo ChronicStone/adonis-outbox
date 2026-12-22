@@ -66,6 +66,7 @@ test('exposes the package entry point', () => {
   expect(drizzleOutbox).toMatchObject({
     createDrizzleAdapter: expect.any(Function),
     createDrizzleDeliveryStore: expect.any(Function),
+    createDrizzleInboxStore: expect.any(Function),
     createOutboxSchema: expect.any(Function),
     generateDrizzleOutboxSql: expect.any(Function),
   })
@@ -75,11 +76,9 @@ describe('the names', () => {
   test('are the default ones when none is given', () => {
     const plain = createOutboxSchema()
 
-    expect([plain.tasks, plain.taskAttempts, plain.taskWorkers].map(getTableName)).toStrictEqual([
-      'outbox_task',
-      'outbox_task_attempt',
-      'outbox_worker',
-    ])
+    expect(
+      [plain.tasks, plain.taskAttempts, plain.taskWorkers, plain.inbox].map(getTableName),
+    ).toStrictEqual(['outbox_task', 'outbox_task_attempt', 'outbox_worker', 'outbox_inbox'])
     expect([plain.taskStateEnum.enumName, plain.taskAttemptOutcomeEnum.enumName]).toStrictEqual([
       'outbox_task_state',
       'outbox_task_attempt_outcome',
@@ -88,10 +87,12 @@ describe('the names', () => {
   })
 
   test('of the indexes follow the ones of their table', () => {
-    const named = createOutboxSchema({ tableNames: { tasks: 'job', attempts: 'try' } })
+    const named = createOutboxSchema({
+      tableNames: { tasks: 'job', attempts: 'try', inbox: 'seen' },
+    })
 
-    const indexNames = [named.tasks, named.taskAttempts, named.taskWorkers].flatMap((table) =>
-      getTableConfig(table).indexes.map(({ config }) => config.name),
+    const indexNames = [named.tasks, named.taskAttempts, named.taskWorkers, named.inbox].flatMap(
+      (table) => getTableConfig(table).indexes.map(({ config }) => config.name),
     )
 
     expect(indexNames).toStrictEqual([
@@ -107,6 +108,7 @@ describe('the names', () => {
       'try_task_started_idx',
       'try_ended_task_outcome_idx',
       'outbox_worker_seen_idx',
+      'seen_processed_idx',
     ])
   })
 })
@@ -195,6 +197,15 @@ describe('the statements', () => {
     await db.delete(schema.tasks).where(eq(schema.tasks.id, task?.id ?? ''))
 
     await expect(db.$count(schema.taskAttempts)).resolves.toBe(0)
+  })
+
+  test('leave out the inbox of a schema that has none', () => {
+    const { inbox: _inbox, ...earlier } = createOutboxSchema()
+
+    expect(generateDrizzleOutboxSql(earlier)).not.toContain('inbox')
+    expect(generateDrizzleOutboxSql(createOutboxSchema())).toContain(
+      'primary key ("consumer", "messageId")',
+    )
   })
 
   test('need a name for every index', () => {
