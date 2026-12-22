@@ -18,7 +18,10 @@ import type { DeliveryStatus, TaskOutcome } from './types.js'
 export interface PreparedDelivery<TTx = unknown, TReceipt = unknown> {
   /** Hands the message to the provider. Null when the person declined it, so nothing left. */
   send: () => Promise<TReceipt | null>
-  /** Written with the sent mark, in the same transaction. */
+  /**
+   * Written with the sent mark, in the same transaction. With `sequentialMessages`, this is where
+   * the delivery files whom it reached.
+   */
   sent?: (tx: TTx) => Promise<any>
   /** Undoes what preparing changed, once the provider certainly refused the message. */
   refused?: () => Promise<any>
@@ -59,7 +62,8 @@ export interface DeliveryRunInput<TTx = unknown, TReceipt = unknown> {
   signal?: AbortSignal
   /**
    * What leaves. For a delivery with a row for each person, `recipientIds` are those still to reach,
-   * and every message names its own. Any other delivery is one message at most.
+   * and every message names its own. Any other delivery is one message at most, unless its runner
+   * has `sequentialMessages`: the plan then leaves out whoever an earlier run reached.
    */
   plan: (recipientIds: string[]) => Promise<DeliveryPlan<TTx, TReceipt>>
 }
@@ -76,6 +80,17 @@ export interface DeliveryRunnerConfig<TTx = unknown, TReceipt = unknown> {
    * never left may answer false: the message is then sent again. Defaults to always true.
    */
   mayHaveLeft?: (cause: unknown) => boolean
+  /**
+   * Lets a delivery without a recipient table be several messages, sent one at a time whatever
+   * `deliveryConcurrency` says. Each message must file its own progress in `sent`, and `plan` must
+   * leave out those already filed: the runner cannot tell them apart, and would send them again.
+   *
+   * The delivery closes after the last message. One uncertain message does not hold back the ones
+   * after it, but the delivery then waits for an operator, even if others were refused.
+   *
+   * Changes nothing with a recipient table. Defaults to false: such a plan is refused.
+   */
+  sequentialMessages?: boolean
   /**
    * Files the provider's receipt, right after the send and before the sent mark. When it throws,
    * the message stays uncertain.
@@ -95,12 +110,17 @@ interface DeliveryClaim {
   expiresAt: Date
   signal: AbortSignal | undefined
   recipientIds: string[]
+  /** Messages that may have left, in this run or an earlier one. Grows as the run goes. */
   uncertain: number
+  /** Whether several messages share the mark of the delivery, so none of them closes it. */
+  inTurn: boolean
+  /** Set once a message sent in turn finds that another run took the delivery over. */
+  lost: boolean
 }
 
 /** Whether a run must start nothing more. */
 const isOver = (claim: DeliveryClaim) =>
-  claim.signal?.aborted === true || Date.now() >= claim.expiresAt.getTime()
+  claim.lost || claim.signal?.aborted === true || Date.now() >= claim.expiresAt.getTime()
 
 type MessageOutcome = 'failed' | 'remaining' | 'sent' | 'skipped' | 'uncertain'
 
@@ -116,6 +136,7 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
   private readonly options: OutboxOptions
   private readonly telemetry: OutboxTelemetry
   private readonly mayHaveLeft: (cause: unknown) => boolean
+  private readonly sequentialMessages: boolean
   private readonly onMessageSent: DeliveryRunnerConfig<TTx, TReceipt>['onMessageSent']
 
   constructor(config: DeliveryRunnerConfig<TTx, TReceipt>) {
@@ -124,6 +145,7 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
     this.options = resolveOutboxOptions(config.options)
     this.telemetry = resolveTelemetry(config.telemetry)
     this.mayHaveLeft = config.mayHaveLeft ?? (() => true)
+    this.sequentialMessages = config.sequentialMessages ?? false
     this.onMessageSent = config.onMessageSent
   }
 
@@ -221,6 +243,8 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
       }
     }
 
+    claimed.inTurn = !this.store.hasRecipients && plan.messages.length > 1
+
     const outcomes = await this.deliverAll(claimed, plan.messages)
     const count = (outcome: MessageOutcome) => outcomes.filter((each) => each === outcome).length
 
@@ -229,7 +253,7 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
       remaining: count('remaining'),
       sent: count('sent'),
       skipped: count('skipped'),
-      uncertain: claimed.uncertain + count('uncertain'),
+      uncertain: claimed.uncertain,
     }
 
     await this.settle(claimed, result)
@@ -243,9 +267,9 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
       return
     }
 
-    if (!this.store.hasRecipients && plan.messages.length > 1) {
+    if (!this.store.hasRecipients && !this.sequentialMessages && plan.messages.length > 1) {
       throw new OutboxError(
-        `A delivery of ${this.name} keeps no row for each person, so it is one message, not ${plan.messages.length}.`,
+        `A delivery of ${this.name} keeps no row for each person, so it is one message, not ${plan.messages.length}. Set \`sequentialMessages\` if each message files its own progress.`,
         { code: 'E_DELIVERY_INVALID_PLAN' },
       )
     }
@@ -330,6 +354,8 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
         token,
         expiresAt,
         signal: input.signal,
+        inTurn: false,
+        lost: false,
         ...(await this.claimRecipients(tx, id)),
       }
     })
@@ -355,7 +381,8 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
   }
 
   private async deliverAll(claim: DeliveryClaim, messages: DeliveryMessage<TTx, TReceipt>[]) {
-    const size = this.options.deliveryConcurrency
+    // Without a row for each person, the messages share one mark: two at once would mix it up.
+    const size = this.store.hasRecipients ? this.options.deliveryConcurrency : 1
     const outcomes: MessageOutcome[] = []
 
     for (let index = 0; index < messages.length; index += size) {
@@ -394,7 +421,7 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
       }
 
       if (!(await this.markInFlight(claim, message))) {
-        return 'failed'
+        return claim.lost ? 'remaining' : 'failed'
       }
 
       inFlight = true
@@ -441,6 +468,8 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
       })
 
       if (inFlight) {
+        claim.uncertain += 1
+
         return 'uncertain'
       }
 
@@ -468,22 +497,51 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
       })
     }
 
-    return await this.store.updateDelivery({
-      id: claim.id,
-      claimToken: claim.token,
-      patch: { lastError: DELIVERY_UNCERTAIN, updatedAt: new Date() },
+    return await this.markDelivery(claim, { lastError: DELIVERY_UNCERTAIN })
+  }
+
+  /** Writes the mark on the delivery itself. False when another run took it over. */
+  private async markDelivery(
+    claim: DeliveryClaim,
+    input: { lastError: string | null; tx?: TTx },
+  ): Promise<boolean> {
+    const held = await this.store.updateDelivery(
+      {
+        id: claim.id,
+        claimToken: claim.token,
+        patch: { lastError: input.lastError, updatedAt: new Date() },
+      },
+      input.tx,
+    )
+
+    if (!held && claim.inTurn) {
+      claim.lost = true
+    }
+
+    return held
+  }
+
+  /** Takes back the mark of a message whose fate is known, unless an earlier one still needs it. */
+  private async unmarkDelivery(claim: DeliveryClaim, tx?: TTx) {
+    return await this.markDelivery(claim, {
+      lastError: claim.uncertain > 0 ? DELIVERY_UNCERTAIN : null,
+      tx,
     })
   }
 
   /**
    * Marks a message sent in the transaction of its own writes. A delivery that is this one message
-   * is over with it: closed any later, a crash in between would send it again. False when another
-   * run took the delivery over.
+   * is over with it: closed any later, a crash in between would send it again. One of several sent
+   * in turn leaves the delivery open for the next. False when another run took the delivery over.
    */
   private async markSent(
     claim: DeliveryClaim,
     { message, tx }: { message: DeliveryMessage<TTx, TReceipt>; tx: TTx },
   ) {
+    if (claim.inTurn) {
+      return await this.unmarkDelivery(claim, tx)
+    }
+
     if (!this.store.hasRecipients || !message.recipientId) {
       return await this.close(claim, { tx, status: DELIVERY_STATUSES.SENT, lastError: null })
     }
@@ -511,14 +569,8 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
     claim: DeliveryClaim,
     input: { message: DeliveryMessage<TTx, TReceipt>; outcome: 'failed' | 'skipped' },
   ) {
-    const now = new Date()
-
     if (!this.store.hasRecipients || !input.message.recipientId) {
-      await this.store.updateDelivery({
-        id: claim.id,
-        claimToken: claim.token,
-        patch: { lastError: null, updatedAt: now },
-      })
+      await this.unmarkDelivery(claim)
 
       return
     }
@@ -538,7 +590,7 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
       id: input.message.recipientId,
       deliveryId: claim.id,
       claimToken: claim.token,
-      patch: { ...patch, updatedAt: now },
+      patch: { ...patch, updatedAt: new Date() },
     })
   }
 

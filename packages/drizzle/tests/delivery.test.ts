@@ -5,8 +5,8 @@ import {
   deliveryTaskOutcome,
 } from '@adonis-outbox/core'
 import type { DeliveryMessage, DeliveryRunnerConfig } from '@adonis-outbox/core'
-import { asc, eq } from 'drizzle-orm'
-import { integer, pgEnum, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { asc, eq, sql } from 'drizzle-orm'
+import { integer, jsonb, pgEnum, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import { describe, expect, test, vi } from 'vite-plus/test'
 import { createDrizzleDeliveryStore, createOutboxSchema, untaskedDelivery } from '../src/index.js'
 import { deferred, HOUR_MS, MINUTE_MS, pause, useDatabase, useOutbox } from './support.js'
@@ -29,6 +29,8 @@ const letters = pgTable('letter', {
   id: text().primaryKey(),
   status: text().notNull().default('OPEN'),
   deliveryStatus: letterStatus('delivery').notNull().default('planned'),
+  /** Whom a letter with several messages reached. */
+  reached: jsonb().$type<string[]>().notNull().default([]),
   attemptCount: integer().notNull().default(0),
   claimToken: text(),
   claimedAt: timestamptz(),
@@ -90,7 +92,8 @@ const database = useDatabase({
     create type letter_status as enum ('planned', 'processing', 'sent', 'failed');
     create table letter (
       id text primary key, status text not null default 'OPEN',
-      delivery letter_status not null default 'planned', "attemptCount" int not null default 0,
+      delivery letter_status not null default 'planned', reached jsonb not null default '[]',
+      "attemptCount" int not null default 0,
       "claimToken" text, "claimedAt" timestamptz, "claimExpiresAt" timestamptz, "lastError" text,
       "sentAt" timestamptz, "updatedAt" timestamptz not null default now()
     );
@@ -400,6 +403,149 @@ describe('one message in one row', () => {
     await expect(letter()).resolves.toMatchObject({
       deliveryStatus: 'failed',
       lastError: 'left the company',
+    })
+  })
+})
+
+describe('several messages in one row', () => {
+  const runner = runnerOver(letterStore, { sequentialMessages: true })
+
+  const run = (send: Send) =>
+    runner.run({
+      id: 'l',
+      plan: async () => {
+        const row = await letter()
+
+        return {
+          messages: ['a', 'b', 'c']
+            .values()
+            .filter((id) => !row?.reached.includes(id))
+            .map((id) => ({
+              recipient: id,
+              prepare: async () => ({
+                send: () => send(id),
+                sent: (tx: TestTx) =>
+                  tx
+                    .update(letters)
+                    .set({ reached: sql`${letters.reached} || ${JSON.stringify([id])}::jsonb` })
+                    .where(eq(letters.id, 'l')),
+              }),
+            }))
+            .toArray(),
+        }
+      },
+    })
+
+  test('are refused unless the runner is told they file their own progress', async () => {
+    await db.insert(letters).values({ id: 'l' })
+
+    const send = vi.fn<Send>(accept)
+
+    await expect(
+      runnerOver(letterStore).run({
+        id: 'l',
+        plan: async () => ({ messages: [message('a', send), message('b', send)] }),
+      }),
+    ).rejects.toMatchObject({ code: 'E_DELIVERY_INVALID_PLAN' })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  test('leave one at a time, each filed before the next', async () => {
+    await db.insert(letters).values({ id: 'l' })
+
+    const during: unknown[] = []
+
+    await expect(
+      run(async (id) => {
+        const row = await letter()
+
+        during.push([id, row?.reached, row?.deliveryStatus, row?.lastError])
+
+        return accept(id)
+      }),
+    ).resolves.toMatchObject({ sent: 3, failed: 0, uncertain: 0, remaining: 0 })
+    expect(during).toStrictEqual([
+      ['a', [], 'processing', DELIVERY_UNCERTAIN],
+      ['b', ['a'], 'processing', DELIVERY_UNCERTAIN],
+      ['c', ['a', 'b'], 'processing', DELIVERY_UNCERTAIN],
+    ])
+    await expect(letter()).resolves.toMatchObject({
+      deliveryStatus: 'sent',
+      reached: ['a', 'b', 'c'],
+      attemptCount: 1,
+      claimToken: null,
+      lastError: null,
+      sentAt: expect.any(Date),
+    })
+  })
+
+  test('are tried again only for whoever was refused', async () => {
+    await db.insert(letters).values({ id: 'l' })
+
+    await expect(run((id) => (id === 'b' ? refuse(id) : accept(id)))).resolves.toMatchObject({
+      sent: 2,
+      failed: 1,
+    })
+    await expect(letter()).resolves.toMatchObject({
+      deliveryStatus: 'failed',
+      reached: ['a', 'c'],
+      sentAt: null,
+    })
+
+    const send = vi.fn<Send>(accept)
+
+    await expect(run(send)).resolves.toMatchObject({ sent: 1, failed: 0 })
+    expect(send.mock.calls).toStrictEqual([['b']])
+    await expect(letter()).resolves.toMatchObject({
+      deliveryStatus: 'sent',
+      reached: ['a', 'c', 'b'],
+    })
+  })
+
+  test('wait for an operator once one is uncertain, whatever came after it', async () => {
+    await db.insert(letters).values({ id: 'l' })
+
+    await expect(run((id) => (id === 'a' ? vanish(id) : accept(id)))).resolves.toMatchObject({
+      sent: 2,
+      uncertain: 1,
+    })
+    await expect(letter()).resolves.toMatchObject({
+      deliveryStatus: 'failed',
+      reached: ['b', 'c'],
+      lastError: DELIVERY_UNCERTAIN,
+      sentAt: null,
+    })
+
+    const send = vi.fn<Send>(accept)
+
+    await expect(run(send)).resolves.toMatchObject({ claimed: false, uncertain: true })
+    expect(send).not.toHaveBeenCalled()
+
+    await letterStore.transaction((tx) => runner.reset({ id: 'l', tx }))
+
+    await expect(run(send)).resolves.toMatchObject({ sent: 1 })
+    expect(send.mock.calls).toStrictEqual([['a']])
+    await expect(letter()).resolves.toMatchObject({ deliveryStatus: 'sent', lastError: null })
+  })
+
+  test('file nothing more once another run took the delivery over', async () => {
+    await db.insert(letters).values({ id: 'l' })
+
+    const send = vi.fn<Send>(async (id) => {
+      if (id === 'b') {
+        await db.update(letters).set({ claimToken: 'thief', lastError: null })
+      }
+
+      return accept(id)
+    })
+
+    await expect(run(send)).resolves.toMatchObject({ sent: 1, uncertain: 1, remaining: 1 })
+    expect(send.mock.calls).toStrictEqual([['a'], ['b']])
+    await expect(letter()).resolves.toMatchObject({
+      deliveryStatus: 'processing',
+      claimToken: 'thief',
+      reached: ['a'],
+      lastError: null,
     })
   })
 })

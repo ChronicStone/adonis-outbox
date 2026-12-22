@@ -280,6 +280,57 @@ describe.each(VARIANTS)('$name', (variant) => {
     })
   })
 
+  it('sends several messages in turn, and closes after the last', async () => {
+    const { id, reset, state, store } = await delivery()
+    const reached: string[] = []
+    const during: unknown[] = []
+
+    const runner = new DeliveryRunner<any, Receipt>({
+      store,
+      sequentialMessages: true,
+      telemetry: { log: () => {} },
+    })
+
+    const run = (how: Send) =>
+      runner.run({
+        id,
+        plan: async () => ({
+          messages: ['a', 'b']
+            .values()
+            .filter((address) => !reached.includes(address))
+            .map((address) => ({
+              recipient: address,
+              prepare: async () => ({
+                send: async () => {
+                  during.push([address, ...(await state())])
+
+                  return await how(address)
+                },
+                sent: async () => {
+                  reached.push(address)
+                },
+              }),
+            }))
+            .toArray(),
+        }),
+      })
+
+    expect(
+      await run((address) => (address === 'a' ? vanish(address) : accept(address))),
+    ).toMatchObject({ sent: 1, uncertain: 1 })
+    expect(during).toStrictEqual([
+      ['a', tables.names.PROCESSING, 1, DELIVERY_UNCERTAIN],
+      ['b', tables.names.PROCESSING, 1, DELIVERY_UNCERTAIN],
+    ])
+    expect(await state()).toStrictEqual([tables.names.FAILED, 1, DELIVERY_UNCERTAIN])
+
+    await reset()
+
+    expect(await run(accept)).toMatchObject({ sent: 1, uncertain: 0 })
+    expect(reached).toStrictEqual(['b', 'a'])
+    expect(await state()).toStrictEqual([tables.names.SENT, 1, null])
+  })
+
   it.runIf(columnNaming === 'snake_case')('waits for its planned time', async () => {
     const { id, run } = await delivery()
     const plannedAt = new Date(Date.now() + HOUR_MS)

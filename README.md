@@ -266,7 +266,7 @@ Run as many as you like. A worker stops claiming on `SIGTERM`, finishes what it 
 6. **Reclaim**: when a worker dies, its lease runs out and another worker puts the task back in the queue. That counts as a retry.
 7. **End**: `DONE`, `SKIPPED`, `FAILED` or `CANCELLED`. A failed task stays visible until an operator requeues or ignores it, or a newer task for the same work replaces it.
 
-A handler can run more than once, for example when a worker dies after its work and before its settlement. Make external writes idempotent, or send them through [`DeliveryRunner`](./docs/delivery-runner.md).
+A handler can run more than once, for example when a worker dies after its work and before its settlement. Make external writes idempotent, or send them through [`DeliveryRunner`](./docs/delivery-runner.md). It sends one message for each delivery, or one for each row of a recipient table. With `sequentialMessages: true`, it sends several in turn for a row that keeps track of them itself.
 
 ## Features
 

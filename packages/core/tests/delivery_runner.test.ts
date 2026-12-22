@@ -107,6 +107,8 @@ const sendToOne = async (): Promise<DeliveryPlan<MemoryTransaction, Receipt>> =>
   messages: [message('a', accept)],
 })
 
+const sendToTwo = async () => ({ messages: [message('a', accept), message('b', accept)] })
+
 const broken = async () => {
   throw new Error('no database')
 }
@@ -733,6 +735,313 @@ describe('a message for each person', () => {
   })
 })
 
+/**
+ * A delivery `d` that is a message for each of `people` without a row for them: it files whom it
+ * reached itself, as a column of its table would.
+ */
+const severalInTurn = async (options: Config = {}) => {
+  const setup = await delivery({ sequentialMessages: true, ...options })
+  const reached: string[] = []
+
+  return {
+    ...setup,
+    reached,
+    run: (
+      send: Send,
+      { people = ['a', 'b'], signal }: { people?: string[]; signal?: AbortSignal } = {},
+    ) =>
+      setup.runner.run({
+        id: 'd',
+        signal,
+        plan: async () => ({
+          messages: people
+            .filter((id) => !reached.includes(id))
+            .map((id) => ({
+              recipient: id,
+              prepare: async () => ({
+                send: () => send(id),
+                sent: async () => {
+                  reached.push(id)
+                },
+              }),
+            })),
+        }),
+      }),
+  }
+}
+
+describe('several messages without a row for each person', () => {
+  test('leave one at a time, and the delivery stays open until the last', async () => {
+    const people = ['a', 'b', 'c']
+    const { run, row, reached } = await severalInTurn({ options: { deliveryConcurrency: 4 } })
+    const seen: unknown[] = []
+    let active = 0
+    let peak = 0
+
+    const result = await run(
+      async (id) => {
+        active += 1
+        peak = Math.max(peak, active)
+        seen.push([id, [...reached], row().status, row().lastError, row().sentAt])
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1)
+        })
+        active -= 1
+
+        return { id }
+      },
+      { people },
+    )
+
+    expect(peak).toBe(1)
+    expect(seen).toStrictEqual([
+      ['a', [], 'PROCESSING', DELIVERY_UNCERTAIN, null],
+      ['b', ['a'], 'PROCESSING', DELIVERY_UNCERTAIN, null],
+      ['c', ['a', 'b'], 'PROCESSING', DELIVERY_UNCERTAIN, null],
+    ])
+    expect(result).toStrictEqual({
+      claimed: true,
+      sent: 3,
+      failed: 0,
+      skipped: 0,
+      uncertain: 0,
+      remaining: 0,
+    })
+    expect(reached).toStrictEqual(people)
+    expect(row()).toMatchObject({
+      status: 'SENT',
+      attemptCount: 1,
+      claimToken: null,
+      lastError: null,
+      sentAt: expect.any(Date),
+    })
+  })
+
+  test('are retried only for those refused, wherever they were in the plan', async () => {
+    for (const refused of ['a', 'b']) {
+      const { run, row, reached } = await severalInTurn()
+      const other = refused === 'a' ? 'b' : 'a'
+      const first = await run((id) => (id === refused ? refuse() : accept(id)))
+
+      expect(first).toMatchObject({ sent: 1, failed: 1, uncertain: 0, remaining: 0 })
+      expect(deliveryTaskOutcome(first).type).toBe('RETRY')
+      expect(reached).toStrictEqual([other])
+      expect(row()).toMatchObject({
+        status: 'FAILED',
+        claimToken: null,
+        lastError: '1 recipient delivery failure(s).',
+        sentAt: null,
+      })
+
+      const send = vi.fn<Send>(accept)
+
+      await expect(run(send)).resolves.toMatchObject({ sent: 1, failed: 0 })
+      expect(send.mock.calls).toStrictEqual([[refused]])
+      expect(row()).toMatchObject({ status: 'SENT', attemptCount: 2, lastError: null })
+    }
+  })
+
+  test.each([
+    ['sent', accept],
+    ['refused', refuse],
+    ['skipped', null],
+  ])('keep the mark of an uncertain one when the next is %s', async (_how, next) => {
+    const { runner, row, reached, run } = await severalInTurn()
+    const marks: unknown[] = []
+
+    const uncertain = await runner.run({
+      id: 'd',
+      plan: async () => ({
+        messages: [
+          { recipient: 'a', prepare: async () => ({ send: vanish }) },
+          { recipient: 'b', prepare: async () => next && { send: () => next('b') } },
+          {
+            recipient: 'c',
+            prepare: async () => {
+              // Were this process to die here, the next run would still see the mark.
+              marks.push([row().status, row().lastError])
+
+              return null
+            },
+          },
+        ],
+      }),
+    })
+
+    expect(marks).toStrictEqual([['PROCESSING', DELIVERY_UNCERTAIN]])
+    expect(uncertain).toMatchObject({ uncertain: 1 })
+    expect(row()).toMatchObject({
+      status: 'FAILED',
+      claimToken: null,
+      lastError: DELIVERY_UNCERTAIN,
+      sentAt: null,
+    })
+
+    const send = vi.fn<Send>(accept)
+    const second = await run(send)
+
+    expect(deliveryTaskOutcome(second)).toMatchObject({ type: 'FAIL', code: DELIVERY_UNCERTAIN })
+    expect(send).not.toHaveBeenCalled()
+    expect(reached).toStrictEqual([])
+  })
+
+  test('stay uncertain when the last one is, and only a reset sends it again', async () => {
+    const { run, reset, row, reached } = await severalInTurn()
+    const first = await run((id) => (id === 'b' ? vanish() : accept(id)))
+
+    expect(first).toMatchObject({ sent: 1, failed: 0, uncertain: 1 })
+    expect(deliveryTaskOutcome(first)).toMatchObject({ type: 'FAIL', code: DELIVERY_UNCERTAIN })
+    expect(row()).toMatchObject({ status: 'FAILED', lastError: DELIVERY_UNCERTAIN })
+    expect(reached).toStrictEqual(['a'])
+
+    await reset()
+
+    const send = vi.fn<Send>(accept)
+
+    await expect(run(send)).resolves.toMatchObject({ sent: 1, uncertain: 0 })
+    expect(send.mock.calls).toStrictEqual([['b']])
+    expect(row().status).toBe('SENT')
+  })
+
+  test('stop when the task is stopped, and the next run carries on', async () => {
+    const { run, row, reached } = await severalInTurn()
+    const task = new AbortController()
+
+    const stopping = vi.fn<Send>(async (id) => {
+      task.abort()
+
+      return { id }
+    })
+
+    const first = await run(stopping, { signal: task.signal })
+
+    expect(first).toMatchObject({ sent: 1, failed: 0, uncertain: 0, remaining: 1 })
+    expect(deliveryTaskOutcome(first).type).toBe('AGAIN')
+    expect(stopping.mock.calls).toStrictEqual([['a']])
+    expect(row()).toMatchObject({ status: 'PLANNED', claimToken: null, lastError: null })
+
+    await expect(run(accept)).resolves.toMatchObject({ sent: 1, remaining: 0 })
+    expect(reached).toStrictEqual(['a', 'b'])
+    expect(row().status).toBe('SENT')
+  })
+
+  test('stop without preparing the next once another run took the delivery over', async () => {
+    const { store, runner, row } = await severalInTurn()
+    const prepared: string[] = []
+
+    const takeOver = async () => {
+      await store.updateDelivery({
+        id: 'd',
+        patch: { claimToken: 'another', lastError: null, updatedAt: new Date() },
+      })
+    }
+
+    const plan = (when: 'preparing' | 'sending') => async () => ({
+      messages: ['a', 'b', 'c'].map((id) => ({
+        recipient: id,
+        prepare: async () => {
+          prepared.push(id)
+
+          if (id === 'b' && when === 'preparing') {
+            await takeOver()
+          }
+
+          return {
+            send: async () => {
+              if (id === 'b') {
+                await takeOver()
+              }
+
+              return { id }
+            },
+          }
+        },
+      })),
+    })
+
+    await expect(runner.run({ id: 'd', plan: plan('sending') })).resolves.toMatchObject({
+      sent: 1,
+      failed: 0,
+      uncertain: 1,
+      remaining: 1,
+    })
+    // What the other run knows is not overwritten.
+    expect(row()).toMatchObject({ status: 'PROCESSING', claimToken: 'another', lastError: null })
+
+    await store.updateDelivery({
+      id: 'd',
+      patch: { status: 'PLANNED', claimToken: null, claimExpiresAt: null, updatedAt: new Date() },
+    })
+
+    await expect(runner.run({ id: 'd', plan: plan('preparing') })).resolves.toMatchObject({
+      sent: 1,
+      failed: 0,
+      uncertain: 0,
+      remaining: 2,
+    })
+    expect(row()).toMatchObject({ status: 'PROCESSING', claimToken: 'another', lastError: null })
+    expect(prepared).toStrictEqual(['a', 'b', 'a', 'b'])
+  })
+
+  test('are over when a later run finds nobody left to reach', async () => {
+    const { store, run, row, reached } = await severalInTurn()
+
+    // The process dies between the last message and the end of the delivery.
+    const dying = new DeliveryRunner<MemoryTransaction, Receipt>({
+      sequentialMessages: true,
+      options: { deliveryClaimLeaseMs: 20 },
+      store: {
+        ...store,
+        lockDelivery: async (tx, input) => {
+          if (input.claimToken) {
+            throw new Error('killed')
+          }
+
+          return await store.lockDelivery(tx, input)
+        },
+      },
+    })
+
+    await expect(
+      dying.run({
+        id: 'd',
+        plan: async () => ({
+          messages: ['a', 'b'].map((id) => ({
+            recipient: id,
+            prepare: async () => ({
+              send: () => accept(id),
+              sent: async () => {
+                reached.push(id)
+              },
+            }),
+          })),
+        }),
+      }),
+    ).rejects.toThrow('killed')
+    expect(reached).toStrictEqual(['a', 'b'])
+    expect(row()).toMatchObject({ status: 'PROCESSING', lastError: null })
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, 30)
+    })
+
+    const send = vi.fn<Send>(accept)
+
+    await expect(run(send)).resolves.toMatchObject({ claimed: true, sent: 0, failed: 0 })
+    expect(send).not.toHaveBeenCalled()
+    expect(row().status).toBe('SENT')
+  })
+
+  test('change nothing for a delivery with a row for each person', async () => {
+    const { run, statuses, row } = await delivery({ people: ['a', 'b'], sequentialMessages: true })
+
+    await expect(run(loseFirstRefuseSecond)).resolves.toMatchObject({ uncertain: 1, failed: 1 })
+    expect(statuses()).toStrictEqual({ a: 'FAILED', b: 'FAILED' })
+    await expect(run(accept)).resolves.toMatchObject({ sent: 1, uncertain: 1 })
+    expect(row()).toMatchObject({ status: 'FAILED', lastError: DELIVERY_UNCERTAIN })
+  })
+})
+
 describe('the outcome of a run that ended before its last message', () => {
   const partial = {
     claimed: true,
@@ -911,6 +1220,23 @@ describe('a runner made by the outbox', () => {
     await expect(mostAtOnce({ deliveryConcurrency: 3 }, { deliveryConcurrency: 2 })).resolves.toBe(
       3,
     )
+  })
+
+  test('sends several messages in turn when it is told to', async () => {
+    const { service } = outbox({})
+    const store = createMemoryDeliveryStore()
+
+    await store.add({ id: 'd' })
+
+    await expect(
+      service.createDeliveryRunner({ store }).run({ id: 'd', plan: sendToTwo }),
+    ).rejects.toMatchObject({ code: 'E_DELIVERY_INVALID_PLAN' })
+    await expect(
+      service
+        .createDeliveryRunner({ store, sequentialMessages: true })
+        .run({ id: 'd', plan: sendToTwo }),
+    ).resolves.toMatchObject({ sent: 2 })
+    expect(store.delivery('d')?.status).toBe('SENT')
   })
 
   test('has the lease of the outbox', async () => {

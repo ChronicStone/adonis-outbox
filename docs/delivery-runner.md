@@ -137,7 +137,7 @@ export default class SendInvoice implements TaskHandlerOf<'invoice.send'> {
 }
 ```
 
-Without a [recipient table](#one-delivery-many-people), a delivery is one message. A plan with more throws `E_DELIVERY_INVALID_PLAN` before anything leaves, because one row cannot say which of them were sent.
+Without a [recipient table](#one-delivery-many-people), a delivery is one message. A plan with more throws `E_DELIVERY_INVALID_PLAN` before anything leaves, because one row cannot say which of them were sent. If your row can say it, for example in a JSON column, see [several messages in one row](#several-messages-in-one-row).
 
 `prepare` runs before the mark. It returns `null` when this person should no longer get the message. Besides `send` and `sent`, it can return `refused`, which undoes what preparing changed when the provider refused the message.
 
@@ -200,10 +200,78 @@ The recipient table needs `id`, `deliveryId`, `status`, `attemptCount`, `lastErr
 
 A plan that skips the delivery leaves the uncertain people as they are. The delivery then closes as `FAILED`, `DELIVERY_UNCERTAIN`, not as `SKIPPED`.
 
+## Several messages in one row
+
+Some deliveries reach a few people and keep them in a column of their own row, without a recipient table. Set `sequentialMessages` on the runner, and a plan can have more than one message:
+
+```ts
+// app/services/follow_up_emails.ts
+import { DELIVERY_STATUSES } from 'adonis-outbox'
+import { createDrizzleDeliveryStore } from 'adonis-outbox/drizzle'
+import outbox from 'adonis-outbox/service'
+import { eq, sql } from 'drizzle-orm'
+import { followUpEmails } from '#database/follow_up_emails'
+import { db } from '#services/db'
+import { sendMail } from '#services/mail_provider'
+
+export const followUpRunner = outbox.createDeliveryRunner({
+  name: 'follow-up.send',
+  sequentialMessages: true,
+  store: createDrizzleDeliveryStore({
+    db,
+    definition: { taskKind: 'follow-up.send', table: followUpEmails, statuses: DELIVERY_STATUSES },
+  }),
+})
+
+export const sendFollowUp = async (id: string, signal: AbortSignal) =>
+  followUpRunner.run({
+    id,
+    signal,
+    plan: async () => {
+      const [email] = await db.select().from(followUpEmails).where(eq(followUpEmails.id, id))
+
+      if (!email) {
+        return { skipped: 1, reason: 'NO_EMAIL' }
+      }
+
+      return {
+        messages: email.recipients
+          // Whoever an earlier run reached is left out.
+          .filter((address) => !email.reached.includes(address))
+          .map((address) => ({
+            recipient: address,
+            prepare: async () => ({
+              send: () => sendMail({ to: address, subject: 'Following up' }),
+              // Files this person as reached, in the transaction of the sent mark.
+              sent: (tx) =>
+                tx
+                  .update(followUpEmails)
+                  .set({
+                    reached: sql`${followUpEmails.reached} || ${JSON.stringify([address])}::jsonb`,
+                  })
+                  .where(eq(followUpEmails.id, id)),
+            }),
+          })),
+      }
+    },
+  })
+```
+
+The runner cannot tell these messages apart, so two things are up to you. `sent` must file each message, and `plan` must leave out the ones already filed. Otherwise a retry sends them again. In `sent`, add to the column in SQL, as above: a list kept in memory may include a message whose transaction was rolled back.
+
+- **They leave one at a time**, whatever `deliveryConcurrency` says. All of them share the lease of one run. When it ends first, the next run carries on.
+- **The delivery stays `PROCESSING`** until the last message, then closes once.
+- **A refused message** does not stop the others. The delivery closes as `FAILED`, and the retry sends only what is missing.
+- **An uncertain message** does not stop the others either, but the delivery closes as `FAILED`, `DELIVERY_UNCERTAIN`. Nothing more leaves until an operator requeues it, not even a refused message. The requeue sends every message that is not filed, so the uncertain one too.
+
+Choose a recipient table when a delivery reaches many people, or when one uncertain address must not hold back the retries of the others.
+
+## Options
+
 | Option                 | Default   | What it does                                                                                                      |
 | ---------------------- | --------- | ----------------------------------------------------------------------------------------------------------------- |
 | `deliveryClaimLeaseMs` | 2 minutes | How long a run holds its delivery. Past it, the run starts no new message. Keep it longer than your slowest send. |
-| `deliveryConcurrency`  | 4         | Messages sent at once with a recipient table.                                                                     |
+| `deliveryConcurrency`  | 4         | Messages sent at once with a recipient table. Without one, they always leave one at a time.                       |
 
 A runner made with `new DeliveryRunner` does not read `config/outbox.ts`. `outbox.createDeliveryRunner` takes the same input and makes one that has the `options` and the `telemetry` of your config. What you pass to it wins:
 
