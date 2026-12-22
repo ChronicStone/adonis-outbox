@@ -1,6 +1,6 @@
 {
   "name": "@adonis-outbox/lucid",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "AdonisJS Lucid and Knex adapter, migrations and delivery store for adonis-outbox",
   "keywords": [
     "adonisjs",

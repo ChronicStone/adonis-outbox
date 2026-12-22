@@ -1,6 +1,6 @@
 {
   "name": "@adonis-outbox/drizzle",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Drizzle ORM schema, adapter and delivery store for adonis-outbox",
   "keywords": [
     "drizzle",
