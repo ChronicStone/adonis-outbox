@@ -4,7 +4,7 @@
       <p>MIT licensed<i aria-hidden="true">·</i>AdonisJS 7</p>
       <nav aria-label="Footer">
         <NuxtLink to="/getting-started/introduction">Docs</NuxtLink>
-        <NuxtLink to="/operations/api-reference">API</NuxtLink>
+        <NuxtLink to="/reference/api-and-cli">API</NuxtLink>
         <NuxtLink to="/changelog">Changelog</NuxtLink>
         <a href="https://github.com/ChronicStone/adonis-outbox">GitHub</a>
         <a href="https://www.npmjs.com/package/adonis-outbox">npm</a>

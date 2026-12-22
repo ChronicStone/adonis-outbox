@@ -59,8 +59,14 @@ export default defineNuxtConfig({
     },
   },
   modules: ['nuxt-content-twoslash'],
+  // Always emit into apps/docs/.output/public even when Vercel sets VERCEL=1.
+  nitro: {
+    preset: 'static',
+  },
   routeRules: {
     '/getting-started': { redirect: { statusCode: 301, to: '/getting-started/introduction' } },
+    '/getting-started/tasks-and-handlers': { redirect: { statusCode: 301, to: '/core/tasks' } },
+    '/operations/api-reference': { redirect: { statusCode: 301, to: '/reference/api-and-cli' } },
   },
   site: { name: 'adonis-outbox', url: siteUrl },
   telemetry: false,

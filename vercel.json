@@ -21,6 +21,16 @@
       "source": "/getting-started",
       "destination": "/getting-started/introduction",
       "permanent": true
+    },
+    {
+      "source": "/getting-started/tasks-and-handlers",
+      "destination": "/core/tasks",
+      "permanent": true
+    },
+    {
+      "source": "/operations/api-reference",
+      "destination": "/reference/api-and-cli",
+      "permanent": true
     }
   ]
 }
