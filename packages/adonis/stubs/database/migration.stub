@@ -1,0 +1,15 @@
+{{{
+  exports({ to: app.migrationsPath(migration.fileName) })
+}}}
+import { BaseSchema } from '@adonisjs/lucid/schema'
+import { createOutboxTables, dropOutboxTables } from 'adonis-outbox/lucid'
+
+export default class extends BaseSchema {
+  async up() {
+    await createOutboxTables(this.schema)
+  }
+
+  async down() {
+    await dropOutboxTables(this.schema)
+  }
+}

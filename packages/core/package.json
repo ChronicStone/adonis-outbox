@@ -1,0 +1,63 @@
+{
+  "name": "@adonis-outbox/core",
+  "version": "0.0.0",
+  "description": "Framework-agnostic Postgres transactional outbox and fenced background task engine",
+  "keywords": [
+    "background-jobs",
+    "outbox",
+    "postgres",
+    "queue",
+    "transactional-outbox"
+  ],
+  "license": "MIT",
+  "author": "Cyprien Thao",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ChronicStone/adonis-outbox.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "build",
+    "LICENSE",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "./build/index.js",
+  "types": "./build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "import": "./build/index.js",
+      "default": "./build/index.js"
+    },
+    "./constants": {
+      "types": "./build/constants.d.ts",
+      "import": "./build/constants.js",
+      "default": "./build/constants.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsrs --noEmit",
+    "test": "vp test run",
+    "build": "vp pack",
+    "prepack": "vp pack",
+    "pack:check": "npm pack --dry-run"
+  },
+  "dependencies": {
+    "@standard-schema/spec": "^1.0.0"
+  },
+  "peerDependencies": {
+    "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

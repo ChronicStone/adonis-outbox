@@ -1,0 +1,300 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/banner-dark.png" />
+    <img alt="adonis-outbox: jobs that commit with your data. A transactional outbox and background worker for AdonisJS, in the Postgres you already run." src="./.github/assets/banner-light.png" width="100%" />
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://npmjs.com/package/adonis-outbox"><img alt="npm version" src="https://img.shields.io/npm/v/adonis-outbox?style=flat&colorA=09090b&colorB=52525b" /></a>
+  <img alt="AdonisJS 7" src="https://img.shields.io/badge/AdonisJS-7-52525b?style=flat&colorA=09090b" />
+  <img alt="Postgres, tested on 18" src="https://img.shields.io/badge/Postgres-tested%20on%2018-52525b?style=flat&colorA=09090b" />
+  <a href="./LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-52525b?style=flat&colorA=09090b" /></a>
+</p>
+
+<p align="center">
+  <a href="./docs/getting-started.md"><b>Getting started</b></a>
+  &nbsp;·&nbsp;
+  <a href="./docs/drizzle.md">Drizzle</a>
+  &nbsp;·&nbsp;
+  <a href="./docs/lucid.md">Lucid</a>
+  &nbsp;·&nbsp;
+  <a href="./docs/delivery-runner.md">DeliveryRunner</a>
+  &nbsp;·&nbsp;
+  <a href="./docs/existing-schema.md">Existing tables</a>
+</p>
+
+<br />
+
+adonis-outbox runs the background work of an AdonisJS app from the Postgres database it already uses. A task is a row, written in the same transaction as the invoice or the order it belongs to. If the transaction rolls back, the task was never recorded. If it commits, there is no second system the task can fail to reach. Payloads are checked before any SQL runs, with VineJS, Zod or any other Standard Schema v1 validator, and the kinds, payloads, results, transaction and your own columns are all typed from your config.
+
+Any number of workers claim tasks with `FOR UPDATE SKIP LOCKED`. Each claim has its own token and lease, so a worker that stalled cannot settle a task another one took over. A kind names the switch that can hold its queue while a provider is down, and a kind with a clock re-arms itself without cron. For e-mails and webhooks, `DeliveryRunner` marks each message before it leaves, so one whose answer was lost is never sent again by itself.
+
+```sh
+node ace add adonis-outbox      # installs the package, then configures it
+```
+
+Or `bun add adonis-outbox`, then `node ace configure adonis-outbox`. Requires AdonisJS 7, Node.js 24, and either `drizzle-orm >= 1.0.0-rc.5` or `@adonisjs/lucid >= 22`.
+
+## Define your tasks
+
+Every kind names the switch that can hold it, or says `internal: true`. Leaving both out is a compile error.
+
+```ts
+// start/tasks.ts
+import { defineTasks, lazyHandler } from 'adonis-outbox'
+import vine from '@vinejs/vine'
+import { z } from 'zod'
+
+export const tasks = defineTasks<'mailer'>()({
+  'invoice.send': {
+    switch: 'mailer',
+    payload: vine.create({ invoiceId: vine.string().uuid() }),
+    result: z.object({ messageId: z.string() }),
+    handler: lazyHandler(() => import('#tasks/invoice/send')),
+  },
+  'site.build': {
+    internal: true,
+    payload: z.object({ siteId: z.uuid() }),
+    handler: lazyHandler(() => import('#tasks/site/build')),
+  },
+  'invoice.remind': {
+    switch: 'mailer',
+    clock: { dailyAt: '09:00', timeZone: 'Europe/Paris' },
+    handler: lazyHandler(() => import('#tasks/invoice/remind')),
+  },
+})
+```
+
+## Configure it
+
+```ts
+// config/outbox.ts
+import { defineConfig, drivers } from 'adonis-outbox'
+import type { InferOutboxConfig } from 'adonis-outbox/types'
+import { outboxSchema } from '#database/outbox_schema'
+import { db } from '#services/db'
+import { features } from '#services/features'
+import env from '#start/env'
+import { tasks } from '#start/tasks'
+
+const outboxConfig = defineConfig({
+  // With Lucid: drivers.lucid({ listenUrl: env.get('DATABASE_URL') })
+  driver: drivers.drizzle({ db, schema: outboxSchema, listenUrl: env.get('DATABASE_URL') }),
+  tasks,
+  // Tasks whose switch is off stay queued until it is back on.
+  switches: { enabledKeys: () => features.enabledKeys() },
+  lanes: { sites: { kinds: ['site.build'], concurrency: 1 } },
+})
+
+export default outboxConfig
+
+// Types the services, the events and the handlers from the config above.
+declare module 'adonis-outbox/types' {
+  interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
+}
+```
+
+The schema creates three tables, and takes your own columns:
+
+```ts
+// database/outbox_schema.ts
+import { createOutboxSchema } from 'adonis-outbox/drizzle'
+import { uuid } from 'drizzle-orm/pg-core'
+import { accounts } from '#database/schema'
+
+export const outboxSchema = createOutboxSchema({
+  extraTaskColumns: { accountId: uuid().references(() => accounts.id, { onDelete: 'set null' }) },
+})
+
+// drizzle-kit only creates what a schema file exports.
+export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutcomeEnum } =
+  outboxSchema
+```
+
+It also runs on task tables you already have, with their names, enums and foreign keys: see [Use an existing task table](./docs/existing-schema.md).
+
+With a `listenUrl`, each worker holds one `LISTEN` connection, named `adonis-outbox-listen` in `pg_stat_activity`. `options.listenApplicationName` renames it.
+
+## Record a task in your transaction
+
+```ts
+// app/services/create_invoice.ts
+import outbox from 'adonis-outbox/services/main'
+import { invoices } from '#database/schema'
+import { db } from '#services/db'
+
+export const createInvoice = async (draft: typeof invoices.$inferInsert, user: { id: string }) =>
+  db.transaction(async (tx) => {
+    const [invoice] = await tx.insert(invoices).values(draft).returning()
+
+    await outbox.recordIn(tx, {
+      kind: 'invoice.send', // one of the kinds in start/tasks.ts
+      key: invoice.id, // one live task per kind and key
+      payload: { invoiceId: invoice.id }, // the input of that kind's schema
+      createdBy: `user:${user.id}`,
+      accountId: invoice.accountId, // your own column
+    })
+
+    return invoice
+  })
+```
+
+`tx` is the transaction of your own driver: Drizzle's here, a `TransactionClientContract` with Lucid. Recording the same kind and key while a task is still live merges into it instead of adding a second one.
+
+`OutboxRecordInput<'invoice.send'>`, from `adonis-outbox/types`, is the type of what `record` takes for a kind, for a function of yours that builds one.
+
+The container also gives the outbox by its class, the same instance as `services/main`. In a test, `app.container.swap(OutboxService, ...)` changes what the container injects from then on. It does not change `services/main`, which is resolved once when the app boots, so inject the class in the code you want to test with a fake.
+
+```ts
+import { inject } from '@adonisjs/core'
+import { OutboxService } from 'adonis-outbox'
+
+@inject()
+export default class TaskOperations {
+  constructor(private readonly outbox: OutboxService) {}
+
+  async retry(taskId: string, actorId: string) {
+    return this.outbox.requeue({ taskId, actorId, reason: 'Asked by support' })
+  }
+}
+```
+
+`OutboxWorker`, `OutboxFence` and `OutboxOverview` work the same way. A class written alone does not know your kinds: to record with it, write `OutboxService<RegisteredTasks, RegisteredTaskRow, RegisteredTx, RegisteredExtraInput>`, all from `adonis-outbox/types`.
+
+## Write the handler
+
+`node ace make:task invoice/send` creates the file. Handlers are built by the AdonisJS container, so `@inject()` works.
+
+```ts
+// app/tasks/invoice/send.ts
+import { inject } from '@adonisjs/core'
+import { taskDone } from 'adonis-outbox'
+import type { OutboxTaskOf, RegisteredTx, TaskHandlerOf, TaskRunContext } from 'adonis-outbox/types'
+import { eq } from 'drizzle-orm'
+import { invoices } from '#database/schema'
+import { db } from '#services/db'
+import InvoiceMailer from '#services/invoice_mailer'
+
+type Task = OutboxTaskOf<'invoice.send'>
+
+@inject()
+export default class SendInvoice implements TaskHandlerOf<'invoice.send'> {
+  constructor(private readonly mailer: InvoiceMailer) {}
+
+  async run(task: Task, { fence, signal }: TaskRunContext) {
+    const { invoiceId } = task.payload
+    const pdf = await this.mailer.render(invoiceId, { signal })
+
+    // Throws if another worker took the task over. Call it right before each external write.
+    await fence()
+
+    return taskDone({ messageId: await this.mailer.send(invoiceId, pdf) })
+  }
+
+  /** An operator runs the task again: this commits with the requeue, or not at all. */
+  async requeue(task: Task, tx: RegisteredTx) {
+    await tx
+      .update(invoices)
+      .set({ status: 'sending' })
+      .where(eq(invoices.id, task.payload.invoiceId))
+  }
+
+  /** The task ended as failed or cancelled. Runs after commit. */
+  async abandon(task: Task) {
+    await db
+      .update(invoices)
+      .set({ status: 'not_sent' })
+      .where(eq(invoices.id, task.payload.invoiceId))
+  }
+}
+```
+
+Besides `taskDone`, a handler can return `taskAgain`, `taskRetry`, `taskWait`, `taskSkip` or `taskFail`. An error it throws is a retry.
+
+## Run the workers
+
+```sh
+node ace outbox:run                  # every kind
+node ace outbox:run --lane=sites     # only the kinds of that lane
+node ace outbox:status               # due, running, waiting, held and failed tasks per kind
+node ace outbox:reclaim              # take back tasks whose worker died, without waiting
+```
+
+Run as many as you like. A worker stops claiming on `SIGTERM`, finishes what it is running, then exits.
+
+## What a task goes through
+
+1. **Record**: the payload is checked, then the row is written in your transaction. Workers are notified when it commits.
+2. **Claim**: one worker takes the oldest due task, with a new `claimToken` and a two-minute lease. Kinds whose switch is off, and tasks whose `serialKey` is already running, are left in the queue.
+3. **Run**: the payload is checked again and the handler runs. A heartbeat extends the lease. If the lease is lost, `signal` aborts and `fence()` throws.
+4. **Settle**: the outcome, the attempt and your `onSettledInTx` hook are written in one transaction, only if the claim is still the current one.
+5. **Come back**: a retry follows the ladder (1 min, 5 min, 30 min, 2 h, 6 h, 12 h, 24 h). A wait spends no retry. A task recorded again while it was running runs once more.
+6. **Reclaim**: when a worker dies, its lease runs out and another worker puts the task back in the queue. That counts as a retry.
+7. **End**: `DONE`, `SKIPPED`, `FAILED` or `CANCELLED`. A failed task stays visible until an operator requeues or ignores it, or a newer task for the same work replaces it.
+
+A handler can run more than once, for example when a worker dies after its work and before its settlement. Make external writes idempotent, or send them through [`DeliveryRunner`](./docs/delivery-runner.md).
+
+## Features
+
+- One live task per kind and key, with later records merged into it
+- Batches, and a loop that records work nobody recorded (`recordMany`, `recordMissing`)
+- Switches that hold a kind's queue without dropping anything
+- Standing clocks, at an interval or at a local time that follows daylight saving
+- `serialKey`, so two tasks on the same resource never run at once
+- [Worker lanes](./docs/worker-lanes.md), with failover while a dedicated worker is offline
+- Operator actions with an audit trail: requeue, cancel, ignore, run now
+- Hooks in the settling transaction and after commit, and AdonisJS events
+- [OpenTelemetry spans, diagnostics channels and backlog gauges](./docs/observability.md)
+- An in-memory driver for tests
+
+## Entry points
+
+| Import                          | What it holds                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------- |
+| `adonis-outbox`                 | `defineConfig`, `drivers`, `lazyHandler`, and everything in `core`                           |
+| `adonis-outbox/core`            | The engine, without AdonisJS or a database library                                           |
+| `adonis-outbox/constants`       | States, outcomes, codes and default options. Imports nothing: safe in a browser              |
+| `adonis-outbox/drizzle`         | `createOutboxSchema`, `createDrizzleAdapter`, `createDrizzleDeliveryStore`                   |
+| `adonis-outbox/lucid`           | `createOutboxTables`, `createLucidAdapter`, `createLucidDeliveryStore`                       |
+| `adonis-outbox/services/main`   | `outbox` (the default export), `outboxWorker`, `outboxFence`, `outboxOverview`               |
+| `adonis-outbox/types`           | `OutboxRegistry`, `TaskHandlerOf`, `OutboxTaskOf`, `OutboxRecordInput`, and every other type |
+| `adonis-outbox/outbox_provider` | The service provider, for `adonisrc.ts`                                                      |
+| `adonis-outbox/commands`        | `outbox:run`, `outbox:status`, `outbox:reclaim`, `make:task`, for `adonisrc.ts`              |
+| `adonis-outbox/otel`            | `OutboxInstrumentation`, for the OpenTelemetry SDK                                           |
+
+`@adonis-outbox/core`, `@adonis-outbox/drizzle` and `@adonis-outbox/lucid` are also published on their own, for apps that do not use AdonisJS.
+
+## Methods
+
+| Method                                    | Use it when                                                                           |
+| ----------------------------------------- | ------------------------------------------------------------------------------------- |
+| `outbox.recordIn(tx, task)`               | You record a task in your transaction.                                                |
+| `outbox.recordStandalone(task)`           | There is no transaction to join.                                                      |
+| `outbox.recordMany(tasks, { tx })`        | You record a batch, all or none.                                                      |
+| `outbox.recordMissing(find)`              | A query can find work whose task was never recorded.                                  |
+| `outbox.release({ kind, ... }, { tx })`   | What waiting tasks waited for has happened.                                           |
+| `outbox.progress(...)`                    | You show how far the work on some subjects has got.                                   |
+| `outbox.accept(id)`, `outbox.refuse(...)` | A request answers "accepted" while the task may still be refused.                     |
+| `outbox.requeue(...)`                     | A failed, cancelled or skipped task should run again.                                 |
+| `outbox.cancel(...)`                      | A queued task should not run.                                                         |
+| `outbox.ignore(...)`                      | A failure needs no more attention.                                                    |
+| `outbox.runNow(...)`                      | A queued task should not wait for its time.                                           |
+| `outbox.getTask(id)`, `getAttempts(id)`   | You need one task, or its history.                                                    |
+| `outbox.workerOnline({ lane })`           | A health check asks whether a worker is up.                                           |
+| `outbox.createDeliveryRunner({ store })`  | You send e-mails or webhooks with the options and telemetry of your config.           |
+| `outbox.purgeSettled()`                   | Old tasks should be deleted. Nothing calls it for you: give it a kind with a `clock`. |
+| `outboxOverview.overview()`               | You build a dashboard: counts, failures, clocks, history.                             |
+
+## Contributing
+
+```sh
+bun install
+bun run db:up && bun run ci      # Postgres 18, then format, lint, types, build and tests
+```
+
+Releases use Changesets: add a note with `bun run changeset`. The architecture is in [RFC 0001](./rfcs/0001-architecture.md).
+
+## License
+
+MIT

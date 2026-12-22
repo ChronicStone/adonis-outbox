@@ -1,0 +1,338 @@
+<!doctype html>
+<!--
+  README banner. Rendered to banner-light.png and banner-dark.png (2400x1200) by render-banner.sh.
+  Open with #light or #dark.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>adonis-outbox banner</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Host+Grotesk:wght@400;500;600&display=block"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #09090b;
+        --panel: #111113;
+        --ledger: #18181b;
+        --line: #27272a;
+        --line2: #3f3f46;
+        --ink: #ffffff;
+        --ink2: #a1a1aa;
+        --ink3: #8b8b94;
+        --dot: rgba(255, 255, 255, 0.075);
+        --job: #ffffff;
+        --on-job: #09090b;
+        --on-job2: #62626b;
+        --side: #8f8f98;
+        --row: #27272a;
+        --row-line: #52525b;
+        --shadow: 0 28px 56px -24px rgba(0, 0, 0, 0.9);
+      }
+      :root.light {
+        --bg: #fafafa;
+        --panel: #ffffff;
+        --ledger: #ffffff;
+        --line: #e4e4e7;
+        --line2: #d0d0d6;
+        --ink: #09090b;
+        --ink2: #52525b;
+        --ink3: #71717a;
+        --dot: rgba(9, 9, 11, 0.085);
+        --job: #09090b;
+        --on-job: #ffffff;
+        --on-job2: #a1a1aa;
+        --side: #a1a1aa;
+        --row: #ffffff;
+        --row-line: #a1a1aa;
+        --shadow: 0 1px 2px rgba(9, 9, 11, 0.05), 0 26px 48px -28px rgba(9, 9, 11, 0.32);
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      html,
+      body {
+        width: 1200px;
+        height: 600px;
+        overflow: hidden;
+      }
+      body {
+        position: relative;
+        background:
+          radial-gradient(var(--dot) 1px, transparent 1.3px) 6px 6px / 15px 15px,
+          var(--bg);
+        color: var(--ink);
+        font-family: 'Host Grotesk', sans-serif;
+        font-weight: 500;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* left */
+      .left {
+        position: absolute;
+        left: 64px;
+        top: 60px;
+        width: 500px;
+        height: 480px;
+        display: flex;
+        flex-direction: column;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 28px;
+        letter-spacing: -0.025em;
+      }
+      .brand svg {
+        width: 42px;
+        height: 42px;
+        overflow: visible;
+      }
+      .brand .row {
+        fill: var(--row);
+        stroke: var(--row-line);
+        stroke-width: 0.8;
+      }
+      .brand .job {
+        fill: var(--job);
+      }
+      .brand i {
+        margin: 0 3px;
+        font-style: normal;
+        color: var(--ink3);
+      }
+      h1 {
+        margin-top: 78px;
+        font-size: 68px;
+        font-weight: 500;
+        line-height: 1;
+        letter-spacing: -0.045em;
+        white-space: nowrap;
+      }
+      .sub {
+        margin-top: 26px;
+        font-size: 21px;
+        font-weight: 400;
+        line-height: 1.45;
+        color: var(--ink2);
+      }
+      .tags {
+        margin-top: auto;
+        display: flex;
+        gap: 11px;
+        font-family: 'Geist Mono', monospace;
+        font-size: 12.5px;
+        letter-spacing: 0.055em;
+        white-space: nowrap;
+      }
+      .tags span {
+        color: var(--ink3);
+      }
+
+      /* right: the transaction */
+      .code {
+        position: absolute;
+        left: 616px;
+        top: 40px;
+        width: 520px;
+        border: 1px solid var(--line2);
+        border-radius: 10px;
+        background: var(--panel);
+        box-shadow: var(--shadow);
+        font-family: 'Geist Mono', monospace;
+        font-size: 14.5px;
+        line-height: 25px;
+      }
+      .bar {
+        display: flex;
+        justify-content: space-between;
+        height: 38px;
+        padding: 0 22px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+        line-height: 37px;
+        color: var(--ink2);
+      }
+      .bar b {
+        font-weight: 500;
+        color: var(--ink);
+      }
+      pre {
+        padding: 0 22px;
+        font: inherit;
+      }
+      .code .top {
+        padding-top: 14px;
+        padding-bottom: 32px;
+      }
+      .code .bot {
+        padding-top: 16px;
+        padding-bottom: 9px;
+      }
+      .k {
+        color: var(--ink3);
+      }
+      .job-slab {
+        position: relative;
+        margin: 0 -1px;
+        padding: 13px 1px 14px;
+        border-radius: 6px;
+        background: var(--job);
+        color: var(--on-job);
+        box-shadow: 0 7px 0 var(--side);
+      }
+      .job-slab .k {
+        color: var(--on-job2);
+      }
+      .tails {
+        position: absolute;
+        left: 0;
+        bottom: calc(100% - 1px);
+        width: 520px;
+        height: 22px;
+        fill: var(--job);
+      }
+
+      /* right: what Postgres and the worker then do */
+      .ledger {
+        position: absolute;
+        left: 696px;
+        top: 394px;
+        width: 464px;
+        border: 1px solid var(--line2);
+        border-radius: 10px;
+        background: var(--ledger);
+        box-shadow: var(--shadow);
+        font-size: 14.5px;
+      }
+      .ledger div {
+        display: grid;
+        grid-template-columns: 124px 1fr auto;
+        align-items: center;
+        height: 41px;
+        padding: 0 20px 0 32px;
+      }
+      .ledger div + div {
+        border-top: 1px solid var(--line);
+      }
+      .ledger b,
+      .ledger em,
+      .ledger code {
+        font-family: 'Geist Mono', monospace;
+        font-size: 13.5px;
+        font-style: normal;
+        font-weight: 500;
+      }
+      .ledger span {
+        font-weight: 400;
+        color: var(--ink2);
+      }
+      .ledger code {
+        font-size: 13px;
+        font-weight: 400;
+      }
+      .ledger em {
+        color: var(--ink2);
+      }
+      .ledger .done em {
+        padding: 2px 8px;
+        border-radius: 4px;
+        background: var(--job);
+        color: var(--on-job);
+        margin-right: -8px;
+      }
+
+      /* the joint between the two */
+      svg.joint {
+        position: absolute;
+        inset: 0;
+        width: 1200px;
+        height: 600px;
+      }
+      svg.joint .wire {
+        fill: none;
+        stroke: var(--job);
+        stroke-width: 2;
+      }
+      svg.joint .key {
+        fill: var(--job);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="left">
+      <div class="brand">
+        <svg viewBox="0 0 28 28" aria-hidden="true">
+          <path
+            class="row"
+            d="M4 .5h20A3.5 3.5 0 0 1 27.5 4v12.5H18.500l3-6h-15l3 6H.5V4A3.5 3.5 0 0 1 4 .5z"
+          />
+          <path class="job" d="M0 17h9.500l-3-6h15l-3 6H28v7a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4z" />
+        </svg>
+        <span>adonis<i>/</i>outbox</span>
+      </div>
+      <h1>Jobs that commit<br />with your data.</h1>
+      <p class="sub">
+        A transactional outbox and background worker<br />for AdonisJS, in the Postgres you already
+        run.
+      </p>
+      <div class="tags">
+        POSTGRES 18<span>·</span>DRIZZLE<span>·</span>LUCID<span>·</span>STANDARD
+        SCHEMA<span>·</span>ADONISJS 7
+      </div>
+    </div>
+
+    <div class="code">
+      <div class="bar"><span>create_invoice.ts</span><b>one transaction</b></div>
+      <pre
+        class="top"
+      ><span class="k">await</span> db.transaction(<span class="k">async</span> (tx) <span class="k">=&gt;</span> {
+  <span class="k">const</span> invoice = <span class="k">await</span> createInvoice(tx, draft)</pre>
+      <div class="job-slab">
+        <svg class="tails" viewBox="0 0 520 22" aria-hidden="true">
+          <path d="M66 22 56 3.800Q54 0 58 0h46q4 0 2 3.800L96 22z" />
+          <path d="M255 22 245 3.800Q243 0 247 0h46q4 0 2 3.800L285 22z" />
+          <path d="M444 22 434 3.800Q432 0 436 0h46q4 0 2 3.800L474 22z" />
+        </svg>
+        <pre>
+  <span class="k">await</span> outbox.recordIn(tx, {
+    kind: <span class="k">'invoice.send'</span>,
+    key: invoice.id,
+    payload: { invoiceId: invoice.id },
+    createdBy: user.id,
+  })</pre>
+      </div>
+      <pre class="bot">})</pre>
+    </div>
+
+    <div class="ledger">
+      <div><b>COMMIT</b><span>the invoice and its task</span><em>QUEUED</em></div>
+      <div><b>NOTIFY</b><span>a worker wakes up</span><em>5 ms</em></div>
+      <div>
+        <b>SKIP LOCKED</b><span>one <code>claimToken</code>, one owner</span><em>RUNNING</em>
+      </div>
+      <div class="done"><b>COMMIT</b><span>settled under that claim</span><em>DONE</em></div>
+    </div>
+
+    <svg class="joint" aria-hidden="true">
+      <path class="wire" d="M617 242H600Q592 242 592 250V407Q592 415 600 415H697" />
+      <path class="key" d="M696 409 709 403Q713 401 713 405V425Q713 429 709 427L696 421z" />
+    </svg>
+
+    <script>
+      if (location.hash.includes('light')) document.documentElement.classList.add('light')
+
+      const fonts = ['500 68px "Host Grotesk"', '400 21px "Host Grotesk"', '400 14px "Geist Mono"']
+      Promise.all(fonts.map((font) => document.fonts.load(font)))
+        .then((loaded) => loaded.every((faces) => faces.length > 0))
+        .catch(() => false)
+        .then((ready) => {
+          if (!ready) document.body.textContent = 'The fonts did not load.'
+        })
+    </script>
+  </body>
+</html>

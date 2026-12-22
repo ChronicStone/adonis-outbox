@@ -1,0 +1,13 @@
+{{{
+  exports({ to: app.makePath('database/outbox_schema.ts') })
+}}}
+import { createOutboxSchema } from 'adonis-outbox/drizzle'
+
+export const outboxSchema = createOutboxSchema()
+
+/**
+ * drizzle-kit only creates the tables and enums a schema file exports: add this file to the
+ * "schema" of drizzle.config.ts, then generate a migration.
+ */
+export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutcomeEnum } =
+  outboxSchema

@@ -1,0 +1,24 @@
+{{{
+  exports({ to: app.startPath('tasks.ts') })
+}}}
+/*
+|--------------------------------------------------------------------------
+| Tasks
+|--------------------------------------------------------------------------
+|
+| Every kind of background task of the application. Create a handler with
+| "node ace make:task mail/send", then register it below:
+|
+|   'mail.send': {
+|     internal: true,
+|     payload: vine.create({ to: vine.string().email() }),
+|     handler: lazyHandler(() => import('#tasks/mail/send')),
+|   },
+|
+| A kind that calls the outside world names the switch that can hold it
+| ("switch: 'mailer'"). The others say "internal: true".
+|
+*/
+import { defineTasks } from 'adonis-outbox'
+
+export const tasks = defineTasks()({})

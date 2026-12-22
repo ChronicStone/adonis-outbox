@@ -1,0 +1,50 @@
+{
+  "name": "adonis-outbox-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Workspace root for the adonis-outbox packages",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "playground/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "format": "vp fmt",
+    "format:check": "vp fmt --check",
+    "lint": "CI=1 vp lint",
+    "typecheck": "vp run @adonis-outbox/core#typecheck && vp run @adonis-outbox/drizzle#typecheck && vp run @adonis-outbox/lucid#typecheck && vp run adonis-outbox#typecheck",
+    "test": "vp run @adonis-outbox/core#test && vp run @adonis-outbox/drizzle#test && vp run @adonis-outbox/lucid#test && vp run adonis-outbox#test",
+    "build": "vp run @adonis-outbox/core#build && vp run @adonis-outbox/drizzle#build && vp run @adonis-outbox/lucid#build && vp run adonis-outbox#build",
+    "pack:check": "vp run @adonis-outbox/core#pack:check && vp run @adonis-outbox/drizzle#pack:check && vp run @adonis-outbox/lucid#pack:check && vp run adonis-outbox#pack:check",
+    "prepare": "vp config --no-agent",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "ci": "bun run format:check && bun run lint && bun run typecheck && bun run build && bun run test && bun run --cwd playground/basic typecheck",
+    "changeset": "changeset",
+    "release:status": "changeset status --verbose",
+    "release:version": "changeset version && bun install",
+    "release:publish": "node tools/resolve-workspace-ranges.mjs && changeset publish"
+  },
+  "devDependencies": {
+    "@adonisjs/core": "^7.7.2",
+    "@changesets/changelog-github": "^1.0.1",
+    "@changesets/cli": "^3.0.3",
+    "@opentelemetry/api": "^1.9.0",
+    "@oxlint/plugins": "1.99.0",
+    "@standard-schema/spec": "^1.0.0",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@vinejs/vine": "^4.4.0",
+    "drizzle-orm": "1.0.0-rc.5",
+    "knex": "^3.1.0",
+    "oxlint": "1.99.0",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "typescript": "^6.0.3",
+    "ultracite": "8.4.1",
+    "vite-plus": "^1.7.0",
+    "zod": "^4.3.0"
+  },
+  "packageManager": "bun@1.5.0"
+}

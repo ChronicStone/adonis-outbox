@@ -1,0 +1,184 @@
+import type {
+  MemoryAdapterOptions,
+  MemoryTransaction,
+  OutboxAdapter,
+  OutboxTask,
+} from '@adonis-outbox/core'
+import type { DrizzleDatabase } from '@adonis-outbox/drizzle'
+import type {
+  DrizzleAdapterOptions,
+  DrizzleDatabaseLike,
+  InferDrizzleTransaction,
+  InferOutboxExtraFilters,
+  InferOutboxExtraInput,
+  InferOutboxTaskRow,
+  OutboxSchemaLike,
+  // Not the index, whose types need `drizzle-orm`: an application on Lucid does not have it.
+} from '@adonis-outbox/drizzle/types'
+import type {
+  ExtraTaskColumn,
+  ExtraTaskFilters,
+  ExtraTaskInput,
+  ExtraTaskRow,
+  LucidDatabaseLike,
+  LucidOutboxSchemaOptions,
+  LucidTransactionLike,
+  TransactionOf,
+} from '@adonis-outbox/lucid'
+import { configProvider } from '@adonisjs/core'
+import type { ApplicationService, ContainerBindings } from '@adonisjs/core/types'
+import { fromApp } from './from_app.js'
+import type { FromApp, OutboxDriver, OutboxDriverProvider } from './types.js'
+
+export interface DrizzleDriverOptions<
+  TDb extends DrizzleDatabaseLike,
+  TSchema extends OutboxSchemaLike,
+> extends Omit<DrizzleAdapterOptions<TDb, TSchema>, 'db' | 'listenUrl'> {
+  /** The Drizzle instance, or a function that gives it once the application has booted. */
+  db: FromApp<TDb>
+  listenUrl?: OutboxDriver['listenUrl']
+}
+
+/** The transaction of the application's own Lucid, which `lucid.db` in the container types. */
+export type AppLucidTransaction = ContainerBindings extends { 'lucid.db': infer TDatabase }
+  ? TransactionOf<TDatabase>
+  : LucidTransactionLike
+
+/** A Lucid database that also opens its connections by name, as the `db` service does. */
+interface LucidDatabaseService {
+  connection: (name?: string) => ReturnType<LucidDatabaseLike['connection']>
+}
+
+type FilterColumns<TColumns extends readonly ExtraTaskColumn[]> = Record<
+  string,
+  keyof ExtraTaskRow<TColumns> & string
+>
+
+export interface LucidDriverOptions<
+  TColumns extends readonly ExtraTaskColumn[] = readonly [],
+  TFilterColumns extends FilterColumns<TColumns> = Record<never, never>,
+> {
+  /** A connection of `config/database.ts`. Defaults to its primary one. */
+  connectionName?: string
+  /** The options given to `createOutboxTables` in the migration, when it was given any. */
+  schema?: LucidOutboxSchemaOptions<TColumns>
+  /** The extra columns a merged record updates when it gives them a value. */
+  conflictMergeColumns?: readonly (keyof ExtraTaskRow<TColumns> & string)[]
+  /** More names for the `extraFilters` of `release`: `{ accountIds: 'accountId' }`. */
+  filterColumns?: TFilterColumns
+  listenUrl?: OutboxDriver['listenUrl']
+}
+
+const lucidDatabase = async (app: ApplicationService): Promise<LucidDatabaseService> => {
+  // SAFETY: `@adonisjs/lucid` is an optional peer: only the application types its binding.
+  const database: LucidDatabaseService = await app.container.make('lucid.db' as any)
+
+  return database
+}
+
+/** Asked at each use: Lucid answers with another client while a test has a global transaction. */
+const lucidConnection = (
+  database: LucidDatabaseService,
+  connectionName?: string,
+): LucidDatabaseLike => ({
+  connection: () => database.connection(connectionName),
+  transaction: async (run) => {
+    const result = await database.connection(connectionName).transaction(run)
+
+    return result
+  },
+})
+
+/**
+ * Where the outbox keeps its tasks. A driver is only resolved when the application first uses the
+ * outbox, so its database library is not even loaded before.
+ */
+export const drivers = {
+  /** A Drizzle database, with the schema `createOutboxSchema` returned. */
+  drizzle<TDb extends DrizzleDatabaseLike, TSchema extends OutboxSchemaLike>(
+    options: DrizzleDriverOptions<TDb, TSchema>,
+  ): OutboxDriverProvider<
+    InferOutboxTaskRow<TSchema>,
+    InferDrizzleTransaction<TDb>,
+    InferOutboxExtraInput<TSchema>,
+    InferOutboxExtraFilters<TSchema>
+  > {
+    const { db, listenUrl, ...adapterOptions } = options
+
+    return configProvider.create(async (app) => {
+      const { createDrizzleAdapter } = await import('@adonis-outbox/drizzle')
+
+      const connection: any = await fromApp(app, db)
+
+      // The adapter reads the same columns and transaction from its options as this driver does.
+      const adapter: OutboxAdapter<any, any, any, any> = createDrizzleAdapter<DrizzleDatabase, any>(
+        {
+          ...adapterOptions,
+          db: connection,
+        },
+      )
+
+      return { adapter, listenUrl }
+    })
+  },
+
+  /** A connection of `@adonisjs/lucid`. */
+  lucid<
+    const TColumns extends readonly ExtraTaskColumn[] = readonly [],
+    const TFilterColumns extends FilterColumns<TColumns> = Record<never, never>,
+  >(
+    options: LucidDriverOptions<TColumns, TFilterColumns> = {},
+  ): OutboxDriverProvider<
+    OutboxTask & ExtraTaskRow<TColumns>,
+    AppLucidTransaction,
+    ExtraTaskInput<TColumns>,
+    ExtraTaskFilters<ExtraTaskRow<TColumns>, TFilterColumns>
+  > {
+    const { conflictMergeColumns, connectionName, filterColumns, listenUrl, schema } = options
+
+    return configProvider.create(async (app) => {
+      const [{ createLucidAdapter }, database] = await Promise.all([
+        import('@adonis-outbox/lucid'),
+        lucidDatabase(app),
+      ])
+
+      const adapter: OutboxAdapter<any, any, any, any> = createLucidAdapter({
+        ...schema,
+        db: lucidConnection(database, connectionName),
+        conflictMergeColumns,
+        filterColumns,
+      })
+
+      return { adapter, listenUrl }
+    })
+  },
+
+  /** Keeps the tasks in memory, for tests. Nothing outlives the process. */
+  memory<
+    TExtra extends object = Record<never, never>,
+    TExtraFilters extends object = Record<never, never>,
+  >(
+    options?: MemoryAdapterOptions<TExtra, TExtraFilters>,
+  ): OutboxDriverProvider<OutboxTask & TExtra, MemoryTransaction, Partial<TExtra>, TExtraFilters> {
+    return configProvider.create(async () => {
+      const { createMemoryAdapter } = await import('@adonis-outbox/core')
+
+      return { adapter: createMemoryAdapter(options) }
+    })
+  },
+
+  /** An adapter of your own. */
+  custom<TTask extends OutboxTask, TTx, TExtraInput extends object, TExtraFilters extends object>(
+    resolver: (
+      app: ApplicationService,
+    ) =>
+      | OutboxDriver<TTask, TTx, TExtraInput, TExtraFilters>
+      | Promise<OutboxDriver<TTask, TTx, TExtraInput, TExtraFilters>>,
+  ): OutboxDriverProvider<TTask, TTx, TExtraInput, TExtraFilters> {
+    return configProvider.create(async (app) => {
+      const driver = await resolver(app)
+
+      return driver
+    })
+  },
+}

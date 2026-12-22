@@ -1,0 +1,22 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@4.0.1/schema.json",
+  "changelog": [
+    "@changesets/changelog-github",
+    {
+      "repo": "ChronicStone/adonis-outbox"
+    }
+  ],
+  "commit": false,
+  "fixed": [
+    ["adonis-outbox", "@adonis-outbox/core", "@adonis-outbox/drizzle", "@adonis-outbox/lucid"]
+  ],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "ignore": [],
+  "privatePackages": {
+    "version": true,
+    "tag": false
+  }
+}

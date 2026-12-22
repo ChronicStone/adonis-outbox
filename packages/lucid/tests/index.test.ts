@@ -1,0 +1,12 @@
+import { expect, test } from 'vite-plus/test'
+import * as lucid from '../src/index.js'
+
+test('exposes the package entry point', () => {
+  expect(Object.keys(lucid).toSorted()).toStrictEqual([
+    'createLucidAdapter',
+    'createLucidDeliveryStore',
+    'createOutboxTables',
+    'dropOutboxTables',
+    'generateOutboxSql',
+  ])
+})

@@ -1,0 +1,67 @@
+{
+  "name": "@adonis-outbox/lucid",
+  "version": "0.0.0",
+  "description": "AdonisJS Lucid and Knex adapter, migrations and delivery store for adonis-outbox",
+  "keywords": [
+    "adonisjs",
+    "knex",
+    "lucid",
+    "outbox",
+    "postgres",
+    "transactional-outbox"
+  ],
+  "license": "MIT",
+  "author": "Cyprien Thao",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ChronicStone/adonis-outbox.git",
+    "directory": "packages/lucid"
+  },
+  "files": [
+    "build",
+    "LICENSE",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "./build/index.js",
+  "types": "./build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "import": "./build/index.js",
+      "default": "./build/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsrs --noEmit",
+    "test": "vp test run",
+    "build": "vp pack",
+    "prepack": "vp pack",
+    "pack:check": "npm pack --dry-run"
+  },
+  "dependencies": {
+    "@adonis-outbox/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@adonisjs/lucid": "^22.0.0",
+    "knex": "^3.0.0",
+    "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@adonisjs/lucid": {
+      "optional": true
+    },
+    "knex": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

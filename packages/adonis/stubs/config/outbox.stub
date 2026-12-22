@@ -1,0 +1,46 @@
+{{{
+  exports({ to: app.configPath('outbox.ts') })
+}}}
+import { defineConfig, drivers } from 'adonis-outbox'
+import type { InferOutboxConfig } from 'adonis-outbox/types'
+{{#if driver === 'drizzle'}}
+/**
+ * Your Drizzle instance: change this import to where it lives.
+ */
+import { db } from '#services/db'
+import { outboxSchema } from '#database/outbox_schema'
+{{/if}}
+import { tasks } from '#start/tasks'
+
+const outboxConfig = defineConfig({
+  /**
+   * Without a "listenUrl", workers look for new tasks once a second. Add the URL of a direct
+   * Postgres connection (not a transaction-mode pooler) to have them start at once.
+   */
+{{#if driver === 'drizzle'}}
+  driver: drivers.drizzle({ db, schema: outboxSchema }),
+{{#else}}
+  driver: drivers.lucid(),
+{{/if}}
+
+  /**
+   * Every kind of task, from start/tasks.ts
+   */
+  tasks,
+
+  /**
+   * How many tasks one worker runs at the same time
+   */
+  options: {
+    concurrency: 4,
+  },
+})
+
+export default outboxConfig
+
+/**
+ * Types the services, the events and the handlers from the config above
+ */
+declare module 'adonis-outbox/types' {
+  interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
+}

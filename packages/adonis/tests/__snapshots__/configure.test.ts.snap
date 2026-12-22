@@ -1,0 +1,152 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`configure > --driver=drizzle publishes the schema, the config and the tasks > config 1`] = `
+"import { defineConfig, drivers } from 'adonis-outbox'
+import type { InferOutboxConfig } from 'adonis-outbox/types'
+/**
+ * Your Drizzle instance: change this import to where it lives.
+ */
+import { db } from '#services/db'
+import { outboxSchema } from '#database/outbox_schema'
+import { tasks } from '#start/tasks'
+
+const outboxConfig = defineConfig({
+  /**
+   * Without a "listenUrl", workers look for new tasks once a second. Add the URL of a direct
+   * Postgres connection (not a transaction-mode pooler) to have them start at once.
+   */
+  driver: drivers.drizzle({ db, schema: outboxSchema }),
+
+  /**
+   * Every kind of task, from start/tasks.ts
+   */
+  tasks,
+
+  /**
+   * How many tasks one worker runs at the same time
+   */
+  options: {
+    concurrency: 4,
+  },
+})
+
+export default outboxConfig
+
+/**
+ * Types the services, the events and the handlers from the config above
+ */
+declare module 'adonis-outbox/types' {
+  interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
+}"
+`;
+
+exports[`configure > --driver=drizzle publishes the schema, the config and the tasks > schema 1`] = `
+"import { createOutboxSchema } from 'adonis-outbox/drizzle'
+
+export const outboxSchema = createOutboxSchema()
+
+/**
+ * drizzle-kit only creates the tables and enums a schema file exports: add this file to the
+ * "schema" of drizzle.config.ts, then generate a migration.
+ */
+export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutcomeEnum } =
+  outboxSchema"
+`;
+
+exports[`configure > --driver=drizzle publishes the schema, the config and the tasks > tasks 1`] = `
+"/*
+|--------------------------------------------------------------------------
+| Tasks
+|--------------------------------------------------------------------------
+|
+| Every kind of background task of the application. Create a handler with
+| "node ace make:task mail/send", then register it below:
+|
+|   'mail.send': {
+|     internal: true,
+|     payload: vine.create({ to: vine.string().email() }),
+|     handler: lazyHandler(() => import('#tasks/mail/send')),
+|   },
+|
+| A kind that calls the outside world names the switch that can hold it
+| ("switch: 'mailer'"). The others say "internal: true".
+|
+*/
+import { defineTasks } from 'adonis-outbox'
+
+export const tasks = defineTasks()({})"
+`;
+
+exports[`configure > asks for the driver, and writes a migration for Lucid > config 1`] = `
+"import { defineConfig, drivers } from 'adonis-outbox'
+import type { InferOutboxConfig } from 'adonis-outbox/types'
+import { tasks } from '#start/tasks'
+
+const outboxConfig = defineConfig({
+  /**
+   * Without a "listenUrl", workers look for new tasks once a second. Add the URL of a direct
+   * Postgres connection (not a transaction-mode pooler) to have them start at once.
+   */
+  driver: drivers.lucid(),
+
+  /**
+   * Every kind of task, from start/tasks.ts
+   */
+  tasks,
+
+  /**
+   * How many tasks one worker runs at the same time
+   */
+  options: {
+    concurrency: 4,
+  },
+})
+
+export default outboxConfig
+
+/**
+ * Types the services, the events and the handlers from the config above
+ */
+declare module 'adonis-outbox/types' {
+  interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
+}"
+`;
+
+exports[`configure > asks for the driver, and writes a migration for Lucid > migration 1`] = `
+"import { BaseSchema } from '@adonisjs/lucid/schema'
+import { createOutboxTables, dropOutboxTables } from 'adonis-outbox/lucid'
+
+export default class extends BaseSchema {
+  async up() {
+    await createOutboxTables(this.schema)
+  }
+
+  async down() {
+    await dropOutboxTables(this.schema)
+  }
+}"
+`;
+
+exports[`make:task > writes a handler > handler 1`] = `
+"import { taskDone } from 'adonis-outbox'
+import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox/types'
+
+/**
+ * Register it in start/tasks.ts:
+ *
+ *   'mail.send': {
+ *     internal: true,
+ *     handler: lazyHandler(() => import('#tasks/mail/send')),
+ *   },
+ */
+export default class Send implements TaskHandlerOf<'mail.send'> {
+  async run(task: OutboxTaskOf<'mail.send'>, context: TaskRunContext) {
+    /**
+     * Another worker may have taken the task over: check right before each external write
+     */
+    await context.fence()
+
+    return taskDone()
+  }
+}"
+`;

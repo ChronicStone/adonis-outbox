@@ -1,0 +1,473 @@
+import {
+  createMemoryAdapter,
+  createMemoryDeliveryStore,
+  OutboxFence,
+  OutboxOverview,
+  OutboxService,
+  OutboxWorker,
+  taskFail,
+} from '@adonis-outbox/core'
+import type { OutboxAdapter } from '@adonis-outbox/core'
+import type { EventsList } from '@adonisjs/core/types'
+import { describe, expect, test, vi } from 'vite-plus/test'
+import { drivers } from '../src/drivers.js'
+import OutboxProvider from '../src/providers/outbox_provider.js'
+import Mailer from './fixtures/app/mailer.js'
+import Operations from './fixtures/app/operations.js'
+import type { ExtraColumns } from './fixtures/app/tasks.js'
+import { createApp, until } from './support.js'
+
+const mail = { kind: 'mail.send', createdBy: 'test', payload: { to: 'ada@example.com' } } as const
+
+const failingTasks = {
+  'job.fail': { internal: true, handler: async () => taskFail({ code: 'NOPE' }) },
+} as const
+
+const memoryDriver = () => {
+  const adapter = createMemoryAdapter<ExtraColumns>()
+
+  return { adapter, driver: drivers.custom(async () => ({ adapter })) }
+}
+
+describe('container bindings', () => {
+  test('the services share one adapter', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const outbox = await app.container.make('outbox')
+    const overview = await app.container.make('outbox.overview')
+
+    await outbox.record({ ...mail, key: 'a' })
+
+    const report = await overview.overview()
+
+    expect(adapter.tasks()).toHaveLength(1)
+    expect(report.totals.queued).toBe(1)
+    await expect(app.container.make('outbox')).resolves.toBe(outbox)
+  })
+
+  test('the fence reads the same tasks as the worker', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const outbox = await app.container.make('outbox')
+    const fence = await app.container.make('outbox.fence')
+
+    await outbox.record({ ...mail, key: 'a' })
+
+    const claimed = await adapter.claimTask({
+      kinds: ['mail.send'],
+      claimToken: 'token',
+      leaseUntil: new Date(Date.now() + 60_000),
+      workerId: 'w',
+      now: new Date(),
+    })
+
+    await expect(
+      fence.assertHeld({ id: claimed?.id ?? '', claimToken: 'token' }),
+    ).resolves.toBeUndefined()
+    await expect(fence.assertHeld({ id: claimed?.id ?? '', claimToken: 'other' })).rejects.toThrow(
+      'lease was lost',
+    )
+  })
+
+  test('handler classes are built by the container, with what they inject', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const mailer = new Mailer()
+
+    app.container.singleton(Mailer, () => mailer)
+
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+
+    await outbox.record({ ...mail, key: 'a', accountId: 'acme' })
+
+    await expect(worker.processDue()).resolves.toBe(1)
+
+    expect(mailer.sent).toStrictEqual(['ada@example.com'])
+    expect(adapter.tasks()[0]).toMatchObject({
+      state: 'DONE',
+      result: { messageId: 'message-1:acme' },
+    })
+  })
+
+  test('@inject() gives the same instances as the names', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const operations = await app.container.make(Operations)
+
+    await expect(app.container.make('outbox')).resolves.toBe(operations.outbox)
+    await expect(app.container.make('outbox.worker')).resolves.toBe(operations.worker)
+    await expect(app.container.make('outbox.fence')).resolves.toBe(operations.fence)
+    await expect(app.container.make('outbox.overview')).resolves.toBe(operations.overview)
+
+    expect(operations.outbox).toBeInstanceOf(OutboxService)
+    expect(operations.worker).toBeInstanceOf(OutboxWorker)
+    expect(operations.fence).toBeInstanceOf(OutboxFence)
+    expect(operations.overview).toBeInstanceOf(OutboxOverview)
+
+    await operations.outbox.record({ ...mail, key: 'a' })
+
+    expect(adapter.tasks()).toHaveLength(1)
+  })
+
+  test('swapping a class in a test swaps its name too', async () => {
+    const { driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+
+    const fake = new OutboxService<any, any, any, any, any>({
+      registry: {},
+      adapter: createMemoryAdapter(),
+    })
+
+    app.container.swap(OutboxService, () => fake)
+
+    await expect(app.container.make('outbox')).resolves.toBe(fake)
+
+    app.container.restore(OutboxService)
+
+    await expect(app.container.make('outbox')).resolves.not.toBe(fake)
+  })
+
+  test('an outbox that could not be built is built again the next time', async () => {
+    const adapter = createMemoryAdapter<ExtraColumns>()
+    let down = true
+
+    const app = await createApp({
+      outbox: {
+        driver: drivers.custom(async () => {
+          if (down) {
+            throw new Error('no secrets yet')
+          }
+
+          return { adapter }
+        }),
+      },
+    })
+
+    await Promise.all([
+      expect(app.container.make('outbox')).rejects.toThrow('no secrets yet'),
+      expect(app.container.make('outbox.worker')).rejects.toThrow('no secrets yet'),
+    ])
+
+    down = false
+
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+
+    await outbox.record({ ...mail, key: 'a' })
+
+    await expect(worker.processDue()).resolves.toBe(1)
+    expect(adapter.tasks()).toMatchObject([{ state: 'DONE' }])
+  })
+
+  test('says what to do without a configuration', async () => {
+    const app = await createApp({ outbox: null })
+
+    await expect(app.container.make('outbox')).rejects.toThrow('node ace configure adonis-outbox')
+  })
+})
+
+describe('configuration', () => {
+  test('switches, hooks and telemetry may be built from the application', async () => {
+    const { driver } = memoryDriver()
+    const onSettled = vi.fn<() => void>()
+    const reportBacklog = vi.fn<() => void>()
+
+    const app = await createApp({
+      outbox: {
+        driver,
+        switches: async (service) => {
+          expect(service.isBooted).toBeTruthy()
+
+          return { enabledKeys: async () => new Set<string>() }
+        },
+        hooks: () => ({ onSettled }),
+        telemetry: () => ({ reportBacklog, getCorrelationId: () => 'trace-1' }),
+      },
+    })
+
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+    const { id } = await outbox.record({ ...mail, key: 'held' })
+
+    await outbox.record({
+      kind: 'report.build',
+      key: 'a',
+      createdBy: 'test',
+      payload: { day: '2026-01-02' },
+    })
+
+    // `mail.send` waits behind its switch.
+    await expect(worker.processDue()).resolves.toBe(1)
+    expect(onSettled).toHaveBeenCalledOnce()
+
+    const held = await outbox.getTask(id)
+
+    expect(held).toMatchObject({ state: 'QUEUED', traceId: 'trace-1' })
+  })
+
+  test('a delivery runner of the outbox has the options and the telemetry of the config', async () => {
+    const { driver } = memoryDriver()
+    const log = vi.fn<() => void>()
+
+    const app = await createApp({
+      outbox: {
+        driver,
+        options: { deliveryClaimLeaseMs: 3_600_000 },
+        telemetry: () => ({ log }),
+      },
+    })
+
+    const outbox = await app.container.make('outbox')
+    const store = createMemoryDeliveryStore()
+    let lease = 0
+
+    await store.add({ id: 'd' })
+    await outbox.createDeliveryRunner({ store }).run({
+      id: 'd',
+      plan: async () => {
+        lease = (store.delivery('d')?.claimExpiresAt?.getTime() ?? 0) - Date.now()
+
+        return {
+          messages: [
+            {
+              recipient: 'ada@example.com',
+              prepare: async () => {
+                throw new Error('no template')
+              },
+            },
+          ],
+        }
+      },
+    })
+
+    expect(lease).toBeGreaterThan(3_000_000)
+    expect(log).toHaveBeenCalledOnce()
+  })
+
+  test('hooks keep their own `this`', async () => {
+    const { driver } = memoryDriver()
+
+    class Hooks {
+      readonly #seen: string[] = []
+
+      async onSettledInTx(_tx: unknown, { task }: { task: { key: string } }) {
+        this.#seen.push(task.key)
+
+        return this.#seen.length
+      }
+
+      onSettled({ txResult }: { txResult: number }) {
+        this.#seen.push(`settled ${txResult}`)
+      }
+
+      get seen() {
+        return this.#seen
+      }
+    }
+
+    const hooks = new Hooks()
+    const app = await createApp({ outbox: { driver, hooks } })
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+
+    await outbox.record({ ...mail, key: 'a' })
+    await worker.processDue()
+
+    expect(hooks.seen).toStrictEqual(['a', 'settled 1'])
+  })
+})
+
+describe('events', () => {
+  test('recording says what was recorded, and whether it is committed', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const emitter = await app.container.make('emitter')
+    const outbox = await app.container.make('outbox')
+    const recorded: EventsList['outbox:recorded'][] = []
+
+    emitter.on('outbox:recorded', (event) => {
+      recorded.push(event)
+    })
+
+    await outbox.recordStandalone({ ...mail, key: 'a' })
+    await adapter.transaction(async (tx) => outbox.recordIn(tx, { ...mail, key: 'b' }))
+    await outbox.recordMany([
+      { ...mail, key: 'c' },
+      { ...mail, key: 'd' },
+    ])
+    await outbox.recordMany([])
+    await until(() => recorded.length === 3)
+
+    expect(
+      recorded.map((event) => [event.transactional, event.tasks.map((task) => task.key)]),
+    ).toStrictEqual([
+      [false, ['a']],
+      [true, ['b']],
+      [false, ['c', 'd']],
+    ])
+  })
+
+  test('a listener that throws does not fail the record', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const emitter = await app.container.make('emitter')
+    const outbox = await app.container.make('outbox')
+
+    emitter.on('outbox:recorded', () => {
+      throw new Error('listener failed')
+    })
+
+    await expect(outbox.record({ ...mail, key: 'a' })).resolves.toMatchObject({ created: true })
+    expect(adapter.tasks()).toHaveLength(1)
+  })
+
+  test('settled, exhausted and cancelled follow the hooks, even one that throws', async () => {
+    const { driver } = memoryDriver()
+
+    const app = await createApp({
+      outbox: {
+        driver,
+        tasks: failingTasks,
+        hooks: {
+          onSettled: () => {
+            throw new Error('hook failed')
+          },
+        },
+      },
+    })
+
+    const emitter = await app.container.make('emitter')
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+    const events = emitter.fake()
+
+    // The fixture types the kinds, and this application has others.
+    const { id } = await outbox.record({ kind: 'job.fail', key: 'a', createdBy: 'test' } as any)
+
+    await worker.processDue()
+
+    await outbox.ignore({ taskId: id, reason: 'known' })
+
+    expect(events.find('outbox:settled')?.data.next.state).toBe('FAILED')
+    expect(events.find('outbox:exhausted')?.data.task.id).toBe(id)
+    expect(events.find('outbox:cancelled')?.data.reason).toBe('known')
+  })
+
+  test('reclaimed says which tasks lost their worker', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const emitter = await app.container.make('emitter')
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+    const events = emitter.fake(['outbox:reclaimed'])
+
+    await outbox.record({ ...mail, key: 'a' })
+    await adapter.claimTask({
+      kinds: ['mail.send'],
+      claimToken: 'token',
+      leaseUntil: new Date(Date.now() - 1),
+      workerId: 'dead',
+      now: new Date(),
+    })
+
+    await expect(worker.reclaimExpired()).resolves.toBe(1)
+
+    const event = events.find('outbox:reclaimed')
+
+    expect(event?.data.expired[0]?.workerId).toBe('dead')
+  })
+})
+
+describe('warmup', () => {
+  test('never asks the driver, and records in memory', async () => {
+    const resolver = vi.fn<() => Promise<{ adapter: OutboxAdapter; listenUrl: string }>>()
+    const switches = vi.fn<() => any>()
+    let state: string | undefined
+
+    const app = await createApp({
+      warmup: true,
+      outbox: { driver: drivers.custom(resolver), switches, hooks: switches, telemetry: switches },
+      preload: async (service) => {
+        const outbox = await service.container.make('outbox')
+
+        ;({ state } = await outbox.record({ ...mail, key: 'preloaded' }))
+      },
+    })
+
+    await app.warmUp()
+    await app.container.make('outbox.worker')
+    await app.terminate()
+
+    expect(state).toBe('QUEUED')
+    expect(resolver).not.toHaveBeenCalled()
+    expect(switches).not.toHaveBeenCalled()
+  })
+})
+
+describe('shutdown', () => {
+  test('never builds the outbox of an application that did not use it', async () => {
+    const resolver = vi.fn<() => any>()
+    const app = await createApp({ outbox: { driver: drivers.custom(resolver) } })
+
+    await app.terminate()
+
+    expect(resolver).not.toHaveBeenCalled()
+  })
+
+  test('leaves alone a worker that was never started', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const worker = await app.container.make('outbox.worker')
+    const stop = vi.spyOn(worker, 'stop')
+
+    vi.spyOn(adapter, 'deleteWorker')
+    await app.terminate()
+
+    expect(stop).not.toHaveBeenCalled()
+    expect(adapter.deleteWorker).not.toHaveBeenCalled()
+  })
+
+  test('waits for the running tasks of a started worker', async () => {
+    const { adapter, driver } = memoryDriver()
+    const { promise, resolve } = Promise.withResolvers<string>()
+    const app = await createApp({ outbox: { driver } })
+
+    app.container.singleton(Mailer, () => ({ sent: [], send: async () => promise }) as Mailer)
+
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+
+    await outbox.record({ ...mail, key: 'a' })
+    worker.start()
+    await until(() => adapter.tasks()[0]?.state === 'RUNNING')
+
+    const terminated = app.terminate()
+
+    resolve('late')
+    await terminated
+
+    expect(adapter.tasks()[0]?.state).toBe('DONE')
+    expect(adapter.workers()).toStrictEqual([])
+  })
+})
+
+test('the provider only needs the container to register', () => {
+  const singleton = vi.fn<(binding: unknown) => void>()
+  const alias = vi.fn<(name: string, binding: unknown) => void>()
+
+  new OutboxProvider({ container: { singleton, alias } } as any).register()
+
+  expect(singleton.mock.calls.map(([binding]) => binding)).toStrictEqual([
+    OutboxService,
+    OutboxWorker,
+    OutboxFence,
+    OutboxOverview,
+  ])
+  expect(alias.mock.calls).toStrictEqual([
+    ['outbox', OutboxService],
+    ['outbox.worker', OutboxWorker],
+    ['outbox.fence', OutboxFence],
+    ['outbox.overview', OutboxOverview],
+  ])
+})

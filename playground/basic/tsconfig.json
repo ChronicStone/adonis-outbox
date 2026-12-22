@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    // Reads the packages from their sources, so the example needs no build. Bun follows these too.
+    "paths": {
+      "@adonis-outbox/core": ["../../packages/core/src/index.ts"],
+      "@adonis-outbox/drizzle": ["../../packages/drizzle/src/index.ts"],
+      "adonis-outbox/core": ["../../packages/adonis/src/core.ts"],
+      "adonis-outbox/drizzle": ["../../packages/adonis/src/drizzle.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

@@ -1,0 +1,131 @@
+{
+  "name": "adonis-outbox",
+  "version": "0.0.0",
+  "description": "Postgres transactional outbox and background tasks for AdonisJS v7",
+  "keywords": [
+    "adonisjs",
+    "background-jobs",
+    "outbox",
+    "postgres",
+    "queue",
+    "transactional-outbox"
+  ],
+  "license": "MIT",
+  "author": "Cyprien Thao",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ChronicStone/adonis-outbox.git",
+    "directory": "packages/adonis"
+  },
+  "files": [
+    "build",
+    "LICENSE",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "./build/index.js",
+  "types": "./build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "import": "./build/index.js",
+      "default": "./build/index.js"
+    },
+    "./constants": {
+      "types": "./build/constants.d.ts",
+      "import": "./build/constants.js",
+      "default": "./build/constants.js"
+    },
+    "./core": {
+      "types": "./build/core.d.ts",
+      "import": "./build/core.js",
+      "default": "./build/core.js"
+    },
+    "./drizzle": {
+      "types": "./build/drizzle.d.ts",
+      "import": "./build/drizzle.js",
+      "default": "./build/drizzle.js"
+    },
+    "./lucid": {
+      "types": "./build/lucid.d.ts",
+      "import": "./build/lucid.js",
+      "default": "./build/lucid.js"
+    },
+    "./outbox_provider": {
+      "types": "./build/providers/outbox_provider.d.ts",
+      "import": "./build/providers/outbox_provider.js",
+      "default": "./build/providers/outbox_provider.js"
+    },
+    "./services/main": {
+      "types": "./build/services/main.d.ts",
+      "import": "./build/services/main.js",
+      "default": "./build/services/main.js"
+    },
+    "./commands": {
+      "types": "./build/commands/main.d.ts",
+      "import": "./build/commands/main.js",
+      "default": "./build/commands/main.js"
+    },
+    "./commands/*": {
+      "types": "./build/commands/*.d.ts",
+      "import": "./build/commands/*.js",
+      "default": "./build/commands/*.js"
+    },
+    "./types": {
+      "types": "./build/types.d.ts",
+      "import": "./build/types.js",
+      "default": "./build/types.js"
+    },
+    "./otel": {
+      "types": "./build/otel.d.ts",
+      "import": "./build/otel.js",
+      "default": "./build/otel.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsrs --noEmit",
+    "test": "vp test run",
+    "build": "vp pack",
+    "prepack": "vp pack",
+    "pack:check": "npm pack --dry-run"
+  },
+  "dependencies": {
+    "@adonis-outbox/core": "workspace:*",
+    "@adonis-outbox/drizzle": "workspace:*",
+    "@adonis-outbox/lucid": "workspace:*"
+  },
+  "peerDependencies": {
+    "@adonisjs/core": "^7.0.0",
+    "@adonisjs/lucid": "^22.0.0",
+    "@opentelemetry/api": "^1.9.0",
+    "drizzle-orm": ">=1.0.0-rc.5",
+    "knex": "^3.0.0",
+    "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@adonisjs/core": {
+      "optional": true
+    },
+    "@adonisjs/lucid": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "drizzle-orm": {
+      "optional": true
+    },
+    "knex": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

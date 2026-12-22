@@ -1,0 +1,67 @@
+{
+  "name": "@adonis-outbox/drizzle",
+  "version": "0.0.0",
+  "description": "Drizzle ORM schema, adapter and delivery store for adonis-outbox",
+  "keywords": [
+    "drizzle",
+    "drizzle-orm",
+    "outbox",
+    "postgres",
+    "transactional-outbox"
+  ],
+  "license": "MIT",
+  "author": "Cyprien Thao",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ChronicStone/adonis-outbox.git",
+    "directory": "packages/drizzle"
+  },
+  "files": [
+    "build",
+    "LICENSE",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "./build/index.js",
+  "types": "./build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "import": "./build/index.js",
+      "default": "./build/index.js"
+    },
+    "./types": {
+      "types": "./build/types.d.ts",
+      "import": "./build/types.js",
+      "default": "./build/types.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsrs --noEmit",
+    "test": "vp test run",
+    "build": "vp pack",
+    "prepack": "vp pack",
+    "pack:check": "npm pack --dry-run"
+  },
+  "dependencies": {
+    "@adonis-outbox/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "drizzle-orm": ">=1.0.0-rc.5",
+    "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

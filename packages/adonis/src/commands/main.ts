@@ -1,0 +1,26 @@
+import type { BaseCommand } from '@adonisjs/core/ace'
+import type { CommandMetaData } from '@adonisjs/core/types/ace'
+
+type CommandLoader = () => Promise<{ default: typeof BaseCommand }>
+
+const commands = new Map<string, CommandLoader>([
+  ['make:task', () => import('./make_task.js')],
+  ['outbox:reclaim', () => import('./outbox_reclaim.js')],
+  ['outbox:run', () => import('./outbox_run.js')],
+  ['outbox:status', () => import('./outbox_status.js')],
+])
+
+/** The commands Ace lists. Part of its loader contract, with `getCommand`. */
+export const getMetaData = async (): Promise<CommandMetaData[]> => {
+  const modules = await Promise.all([...commands.values()].map((load) => load()))
+
+  return modules.map(({ default: Command }) => Command.serialize())
+}
+
+export const getCommand = async (
+  metaData: Pick<CommandMetaData, 'commandName'>,
+): Promise<typeof BaseCommand | null> => {
+  const module = await commands.get(metaData.commandName)?.()
+
+  return module?.default ?? null
+}

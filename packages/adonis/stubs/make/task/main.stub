@@ -1,0 +1,28 @@
+{{#var taskName = string(entity.name).pascalCase().toString()}}
+{{#var taskFileName = string(entity.name).snakeCase().toString()}}
+{{#var taskPath = generators.importPath(entity.path, taskFileName).replace(/^\.\//, '')}}
+{{#var taskKind = taskPath.replaceAll('/', '.')}}
+{{{
+  exports({ to: app.makePath('app/tasks', entity.path, taskFileName + '.ts') })
+}}}
+import { taskDone } from 'adonis-outbox'
+import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox/types'
+
+/**
+ * Register it in start/tasks.ts:
+ *
+ *   '{{ taskKind }}': {
+ *     internal: true,
+ *     handler: lazyHandler(() => import('#tasks/{{ taskPath }}')),
+ *   },
+ */
+export default class {{ taskName }} implements TaskHandlerOf<'{{ taskKind }}'> {
+  async run(task: OutboxTaskOf<'{{ taskKind }}'>, context: TaskRunContext) {
+    /**
+     * Another worker may have taken the task over: check right before each external write
+     */
+    await context.fence()
+
+    return taskDone()
+  }
+}
