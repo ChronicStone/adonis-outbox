@@ -1,0 +1,25 @@
+{
+  "name": "adonis-outbox-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "twoslash:verify": "bun run --cwd examples typecheck && nuxt prepare && nuxt-content-twoslash verify --languages ts,js,json,sh,sql,yaml,diff"
+  },
+  "dependencies": {
+    "@shikijs/vitepress-twoslash": "4.8.2",
+    "better-sqlite3": "13.2.0",
+    "docus": "5.15.1",
+    "nuxt": "4.7.1",
+    "nuxt-content-twoslash": "0.4.0",
+    "shiki": "4.8.2",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0"
+  },
+  "packageManager": "bun@1.5.0"
+}

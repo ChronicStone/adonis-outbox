@@ -13,17 +13,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ChronicStone/adonis-outbox/blob/main/docs/getting-started.md"><b>Getting started</b></a>
+  <a href="https://adonis-outbox.chronicstone.dev"><b>Documentation</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/ChronicStone/adonis-outbox/blob/main/docs/drizzle.md">Drizzle</a>
+  <a href="https://adonis-outbox.chronicstone.dev/getting-started/introduction">Getting started</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/ChronicStone/adonis-outbox/blob/main/docs/lucid.md">Lucid</a>
+  <a href="https://adonis-outbox.chronicstone.dev/database/drizzle">Drizzle</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/ChronicStone/adonis-outbox/blob/main/docs/inbox.md">Inbox</a>
+  <a href="https://adonis-outbox.chronicstone.dev/database/lucid">Lucid</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/ChronicStone/adonis-outbox/blob/main/docs/delivery-runner.md">DeliveryRunner</a>
+  <a href="https://adonis-outbox.chronicstone.dev/reliability/inbox">Inbox</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/ChronicStone/adonis-outbox/blob/main/docs/existing-schema.md">Existing tables</a>
+  <a href="https://adonis-outbox.chronicstone.dev/reliability/delivery-runner">DeliveryRunner</a>
+  &nbsp;·&nbsp;
+  <a href="https://adonis-outbox.chronicstone.dev/changelog">Changelog</a>
 </p>
 
 <br />

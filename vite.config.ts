@@ -72,6 +72,16 @@ export default defineConfig({
         },
       },
       {
+        // Small AdonisJS apps behind the code of the docs: their handlers only have to type-check
+        files: ['apps/docs/examples/**/*.ts'],
+        rules: {
+          'class-methods-use-this': 'off',
+          'require-await': 'off',
+          'typescript/no-empty-interface': 'off',
+          'typescript/no-empty-object-type': 'off',
+        },
+      },
+      {
         files: ['tools/**/*.mjs', 'tools/**/*.ts'],
         rules: {
           'no-console': 'off',
