@@ -1,0 +1,12 @@
+{
+  "name": "example-sites",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#config/*": "./config/*.js",
+    "#database/*": "./database/*.js",
+    "#services/*": "./app/services/*.js",
+    "#start/*": "./start/*.js",
+    "#tasks/*": "./app/tasks/*.js"
+  }
+}

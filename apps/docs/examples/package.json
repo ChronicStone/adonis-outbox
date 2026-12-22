@@ -1,0 +1,26 @@
+{
+  "name": "adonis-outbox-docs-examples",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The apps the code of the documentation is type-checked in",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsrs --noEmit -p billing && tsrs --noEmit -p billing/tsconfig.first-task.json && tsrs --noEmit -p billing/tsconfig.deliveries.json && tsrs --noEmit -p lucid && tsrs --noEmit -p sites"
+  },
+  "dependencies": {
+    "@adonisjs/core": "^7.7.2",
+    "@adonisjs/lucid": "^22.7.0",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
+    "@opentelemetry/sdk-node": "^0.303.0",
+    "@vinejs/vine": "^4.4.0",
+    "adonis-outbox": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.5",
+    "evlog": "^2.41.0",
+    "knex": "^3.1.0",
+    "pg": "^8.23.1",
+    "stripe": "^23.4.0",
+    "zod": "^4.3.0"
+  }
+}

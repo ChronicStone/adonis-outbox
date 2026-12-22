@@ -1,0 +1,36 @@
+{
+  "framework": null,
+  "installCommand": "bun install --frozen-lockfile",
+  "buildCommand": "bun run docs:build",
+  "outputDirectory": "apps/docs/.output/public",
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "headers": [
+    {
+      "source": "/_nuxt/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/getting-started",
+      "destination": "/getting-started/introduction",
+      "permanent": true
+    },
+    {
+      "source": "/getting-started/tasks-and-handlers",
+      "destination": "/core/tasks",
+      "permanent": true
+    },
+    {
+      "source": "/operations/api-reference",
+      "destination": "/reference/api-and-cli",
+      "permanent": true
+    }
+  ]
+}

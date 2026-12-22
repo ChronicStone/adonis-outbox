@@ -1,0 +1,175 @@
+/* One charcoal room for the docs and the landing page. Docus imports this file after Nuxt UI. */
+@font-face {
+  font-family: 'Host Grotesk';
+  src: url('/fonts/HostGrotesk.ttf') format('truetype');
+  font-weight: 300 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/GeistMono.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme static {
+  --font-sans: 'Host Grotesk', system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+}
+
+:root,
+.dark {
+  color-scheme: dark;
+  --ground: #121212;
+  --panel: #161616;
+  --hair: rgba(255, 255, 255, 0.08);
+  --hair-2: rgba(255, 255, 255, 0.14);
+  --text: #ededed;
+  --muted: #a0a0a0;
+  --quiet: #858585;
+  --ink: #111;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --ui-bg: var(--ground);
+  --ui-bg-muted: var(--panel);
+  --ui-bg-elevated: #1c1c1c;
+  --ui-bg-accented: #2a2a2a;
+  --ui-bg-inverted: #fff;
+  --ui-border: var(--hair);
+  --ui-border-muted: var(--hair);
+  --ui-border-accented: var(--hair-2);
+  --ui-border-inverted: #fff;
+  --ui-text: #c6c6c6;
+  --ui-text-toned: #cfcfcf;
+  --ui-text-muted: var(--muted);
+  --ui-text-dimmed: var(--quiet);
+  --ui-text-highlighted: var(--text);
+  --ui-text-inverted: var(--ink);
+  --ui-primary: #fff;
+  --ui-secondary: #cfcfcf;
+  --ui-radius: 0.375rem;
+  --ui-container: 87rem;
+  --ui-header-height: 72px;
+}
+
+html {
+  background: var(--ground);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* Docs headings speak like the landing page: lighter weight, tighter track. */
+main :is(h1, h2, h3, h4) {
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+
+/* File icons stay in the monochrome of the rest. */
+[class*='vscode-icons'] {
+  filter: grayscale(1) brightness(1.5);
+}
+
+/* Code keeps the letters it is made of: "=>" stays two characters. */
+pre,
+code {
+  font-variant-ligatures: none;
+}
+
+/* An inline name that wraps keeps its edges on both lines. */
+:not(pre) > code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* With room for it, a name in a sentence stays in one piece. */
+@media (min-width: 640px) {
+  :is(p, li) > code {
+    white-space: nowrap;
+  }
+}
+
+/*
+ * Twoslash: the type of a name, when the pointer is on it. The popup is mounted at the end of the
+ * page, and Nuxt UI draws the code in it as a code block: that frame goes, the panel is the frame.
+ * The styles of the popup library load after this file, hence "html:root" and "pre" to outrank them.
+ */
+html:root {
+  --twoslash-border-color: rgba(255, 255, 255, 0.12);
+  --twoslash-underline-color: rgba(255, 255, 255, 0.32);
+  --twoslash-popup-bg: #1c1c1c;
+  --twoslash-popup-color: var(--text);
+  --twoslash-popup-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.7);
+  --twoslash-docs-color: var(--muted);
+  --twoslash-docs-font: var(--font-sans);
+  --twoslash-code-font: var(--font-mono);
+  --twoslash-code-font-size: 13px;
+}
+
+/* An inline-block would make the lines that hold one a pixel taller than the others. */
+pre.twoslash .twoslash-hover {
+  display: inline;
+}
+
+html:root .v-popper--theme-twoslash {
+  .v-popper__inner {
+    /* The library sizes it to the window, inline. */
+    max-width: min(620px, 100vw - 32px) !important;
+    max-height: 340px !important;
+    overflow: auto;
+    border: 1px solid var(--twoslash-border-color);
+    border-radius: 8px;
+    background: var(--twoslash-popup-bg);
+    box-shadow: var(--twoslash-popup-shadow);
+    color: var(--text);
+    scrollbar-width: thin;
+    scrollbar-color: #444 transparent;
+  }
+
+  .v-popper__arrow-container {
+    display: none;
+  }
+
+  .twoslash-popup-code {
+    padding: 10px 14px !important;
+  }
+
+  .twoslash-popup-code,
+  .twoslash-popup-code :is(div, pre, code) {
+    display: block;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: inherit;
+  }
+
+  .twoslash-popup-code pre {
+    font: 400 13px/20px var(--font-mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .twoslash-popup-code span {
+    background: none !important;
+  }
+
+  .twoslash-popup-code button {
+    display: none;
+  }
+
+  .twoslash-popup-docs {
+    padding: 10px 14px !important;
+    border-top: 1px solid var(--hair);
+    font: 400 13.5px/21px var(--font-sans);
+    color: var(--muted);
+  }
+
+  .twoslash-popup-docs p {
+    margin: 0;
+    line-height: inherit;
+  }
+}

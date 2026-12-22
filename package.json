@@ -5,6 +5,7 @@
   "description": "Workspace root for the adonis-outbox packages",
   "license": "MIT",
   "workspaces": [
+    "apps/docs/examples",
     "packages/*",
     "playground/*"
   ],
@@ -21,6 +22,9 @@
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "ci": "bun run format:check && bun run lint && bun run typecheck && bun run build && bun run test && bun run --cwd playground/basic typecheck",
+    "docs:install": "bun install --cwd apps/docs --frozen-lockfile",
+    "docs:dev": "bun run docs:install && bun run build && bun run --cwd apps/docs dev",
+    "docs:build": "bun run docs:install && bun run build && bun run --cwd apps/docs twoslash:verify && bun run --cwd apps/docs generate",
     "changeset": "changeset",
     "release:status": "changeset status --verbose",
     "release:version": "changeset version && bun install",
