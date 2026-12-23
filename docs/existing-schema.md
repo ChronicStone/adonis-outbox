@@ -137,7 +137,7 @@ export const tasks = defineTasks<
 
 - `unchecked<T>()` types a payload without checking it, so the rows already in the queue keep running. Replace it with a real schema once the queue only holds payloads that match.
 - `InferOutboxExtraColumns` gives your own columns to handlers written in the registry.
-- `lazyHandler` lets a handler class be typed from this registry, with `TaskHandlerOf<'invoice.send'>`. It also marks the function as a loader. In a build that drops the source of functions, such as `bun build --compile --aot --no-compile-function-source`, a bare `() => import(...)` can no longer be told from a handler, and its `requeue` and `abandon` are skipped until the process has run it once.
+- `lazyHandler` lets a handler class be typed from this registry, with `TaskHandlerOf<'invoice.send'>`. It also marks the function as a loader. Without the mark, the engine reads the source of the function: it recognises a bare `() => import(...)`, and what Vite, Bun, esbuild, TypeScript, Babel and SWC make of one. A build that drops sources, such as `bun build --compile --aot --no-compile-function-source`, leaves nothing to read, and the `requeue` and `abandon` of an unmarked loader are then skipped until the process has run it once.
 
 ## 5. Configure the engine
 

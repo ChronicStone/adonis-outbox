@@ -65,6 +65,7 @@ export const outbox = <TRegistry extends AnyTaskRegistry, TSettled = any, TRecla
 /** Telemetry that keeps everything it is told. */
 export const recordingTelemetry = () => {
   const events: Record<string, unknown>[] = []
+  const errors: string[] = []
   const logs: OutboxLogEntry[] = []
   const spanEvents: { name: string; attributes?: Record<string, unknown> }[] = []
   const spans: { name: string; tags: Record<string, unknown>; failed?: string }[] = []
@@ -99,6 +100,7 @@ export const recordingTelemetry = () => {
           Object.assign(event, more)
         },
         error: (error) => {
+          errors.push(error.message)
           Object.assign(event, { error: error.message })
         },
       }
@@ -113,7 +115,20 @@ export const recordingTelemetry = () => {
     },
   }
 
-  return { telemetry, events, logs, spanEvents, spans, backlogs }
+  return { telemetry, events, errors, logs, spanEvents, spans, backlogs }
+}
+
+/** Telemetry of an application without wide events. */
+export const loggingTelemetry = () => {
+  const logs: OutboxLogEntry[] = []
+
+  const telemetry: Partial<OutboxTelemetry> = {
+    log: (entry) => {
+      logs.push(entry)
+    },
+  }
+
+  return { telemetry, logs }
 }
 
 /** Waits until the condition holds, or fails after two seconds. */

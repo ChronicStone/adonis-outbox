@@ -170,23 +170,20 @@ export const worker = new OutboxWorker({ registry, adapter })
 
 ## Deliveries
 
-`createLucidDeliveryStore({ db, deliveries, recipients })` keeps the state of a [DeliveryRunner](./delivery-runner.md) in your own tables:
+`outbox.createDeliveryRunner({ definition: { deliveries, recipients } })` keeps the state of a [DeliveryRunner](./delivery-runner.md) in your own tables:
 
 ```ts
-import { DeliveryRunner } from 'adonis-outbox'
-import { createLucidDeliveryStore } from 'adonis-outbox/lucid'
-import db from '@adonisjs/lucid/services/db'
+import outbox from 'adonis-outbox/service'
 
-export const invoiceEmails = new DeliveryRunner({
+export const invoiceEmails = outbox.createDeliveryRunner({
   name: 'invoice.send',
-  store: createLucidDeliveryStore({
-    db,
+  definition: {
     deliveries: {
       table: 'invoice_emails',
       columns: { plannedAt: 'planned_at', skippedAt: 'skipped_at' },
     },
-  }),
+  },
 })
 ```
 
-Column names follow `columnNaming`, `snake_case` by default. `columns` names the ones that do not. `planned_at` and `skipped_at` are optional, so the store only uses them when they are named. `statuses` maps the ones your table calls something else, and `SKIPPED: null` says it has no such status.
+Column names follow the `columnNaming` of the driver's `schema`, or the one of the definition, and are `snake_case` by default. `columns` names the ones that do not. `planned_at` and `skipped_at` are optional, so the store only uses them when they are named. `statuses` maps the ones your table calls something else, and `SKIPPED: null` says it has no such status.

@@ -3,6 +3,7 @@ import type { OutboxAdapter } from './adapter.js'
 import { assertClocks, assertWorkerOptions, resolveConfig, runAfterCommit } from './config.js'
 import type { OutboxConfig } from './config.js'
 import { TASK_ATTEMPT_OUTCOMES, TASK_ENGINE_CODES, TASK_STATES } from './constants.js'
+import { emitsEvents } from './emits_events.js'
 import {
   isUniqueViolation,
   OutboxError,
@@ -16,6 +17,8 @@ import { noop } from './noop.js'
 import { OutboxFence } from './outbox_fence.js'
 import { Outage } from './outage.js'
 import { taskEventOutcome, taskFail, taskRetry } from './outcomes.js'
+import { overrideConfig } from './overrides.js'
+import type { OutboxWorkerOverrides } from './overrides.js'
 import { summarizeKinds, taskBacklogPoints } from './overview.js'
 import type { LaneDeferral } from './pools.js'
 import { nextClockRun } from './schedule.js'
@@ -241,12 +244,17 @@ export class OutboxWorker<
 > {
   readonly workerId: string
 
+  /** What this worker was made from, for the ones `with` makes. */
+  private readonly source: OutboxWorkerConfig<any, any, any, any, any>
   private readonly registry: AnyTaskRegistry
   private readonly adapter: OutboxAdapter<TTask, TTx, TExtraInput, TExtraFilters>
   private readonly config: ReturnType<typeof resolveConfig<TTask, TTx>>
   private readonly fence: OutboxFence
   private readonly listener: NotificationListener | null
   private readonly samplesBacklog: boolean
+  private readonly pollOutage: Outage
+  /** The tasks whose run failed to settle and whose event says so. */
+  private readonly reportedRuns = new WeakSet<TTask>()
 
   private readonly active = new Set<Promise<void>>()
   private readonly laneCache = new Map<string, { online: boolean; readAt: number }>()
@@ -275,6 +283,7 @@ export class OutboxWorker<
     const { listenUrl } = config
     const getListenUrl = config.getListenUrl ?? (listenUrl ? () => listenUrl : null)
 
+    this.source = config
     this.workerId = config.workerId ?? `worker-${process.pid}-${randomUUID().slice(0, 8)}`
     this.registry = config.registry
     this.adapter = config.adapter
@@ -284,6 +293,13 @@ export class OutboxWorker<
     this.concurrency = this.config.options.concurrency
     this.fence = new OutboxFence({ adapter: config.adapter, options: config.options })
     this.samplesBacklog = config.telemetry?.reportBacklog !== undefined
+    this.pollOutage = new Outage({
+      telemetry: this.config.telemetry,
+      operation: 'tasks.poll',
+      level: 'error',
+      fields: { workerId: this.workerId },
+      recovered: 'Every step of the worker works again.',
+    })
     this.listener = getListenUrl
       ? new NotificationListener({
           url: getListenUrl,
@@ -293,6 +309,40 @@ export class OutboxWorker<
           onNotify: () => this.wakeUp(),
         })
       : null
+  }
+
+  /**
+   * Another worker that shares everything with this one but what is given here, for a test or for a
+   * part of the registry. It has a name of its own, and is not started.
+   */
+  with<
+    TNextRegistry extends AnyTaskRegistry = TRegistry,
+    TNextTask extends OutboxTask = TTask,
+    TNextTx = TTx,
+    TNextInput extends object = TExtraInput,
+    TNextFilters extends object = TExtraFilters,
+  >(
+    overrides: OutboxWorkerOverrides<TNextRegistry, TNextTask, TNextTx, TNextInput, TNextFilters>,
+  ): OutboxWorker<TNextRegistry, TNextTask, TNextTx, TNextInput, TNextFilters> {
+    const { getListenUrl, listenUrl, workerId: _, ...shared } = this.source
+
+    const listensElsewhere =
+      overrides.listenUrl !== undefined || overrides.getListenUrl !== undefined
+
+    return this.derive(
+      overrideConfig(listensElsewhere ? shared : { ...shared, getListenUrl, listenUrl }, {
+        ...overrides,
+        getListenUrl: overrides.getListenUrl ?? undefined,
+      }),
+    )
+  }
+
+  /** Makes the worker `with` returns. A subclass overrides it to return one of its own. */
+  // oxlint-disable-next-line eslint/class-methods-use-this -- a subclass uses it.
+  protected derive(
+    config: OutboxWorkerConfig<any, any, any, any, any>,
+  ): OutboxWorker<any, any, any, any, any> {
+    return new OutboxWorker(config)
   }
 
   /** Starts polling. A worker runs once: after `stop()`, make a new one. */
@@ -655,17 +705,10 @@ export class OutboxWorker<
 
   /**
    * One part of the polling loop, run once it is `everyMs` old and again at each poll while it
-   * fails. A failure is reported and never holds the other parts back.
+   * fails. A failure never holds the other parts back. It is reported when it is the first of an
+   * outage, and the end of the outage once every part works again.
    */
   private pollStep<TDone>(name: string, everyMs: number, run: () => Promise<TDone>) {
-    const outage = new Outage({
-      telemetry: this.config.telemetry,
-      level: 'error',
-      fields: { operation: 'tasks.poll', step: name, workerId: this.workerId },
-      failed: `The ${name} step of the worker fails. It is tried again at each poll.`,
-      recovered: `The ${name} step of the worker works again.`,
-    })
-
     let doneAt = Number.NEGATIVE_INFINITY
 
     return async () => {
@@ -676,9 +719,13 @@ export class OutboxWorker<
       try {
         await run()
         doneAt = Date.now()
-        await outage.end()
+        await this.pollOutage.end(name)
       } catch (error) {
-        await outage.start(error)
+        await this.pollOutage.start({
+          error,
+          message: `The ${name} step of the worker fails. It is tried again at each poll.`,
+          step: name,
+        })
       }
     }
   }
@@ -705,6 +752,10 @@ export class OutboxWorker<
       await this.execute(input)
     } catch (error) {
       const { telemetry } = this.config
+
+      if (this.reportedRuns.has(input.task)) {
+        return
+      }
 
       telemetry.log({
         level: 'error',
@@ -800,8 +851,6 @@ export class OutboxWorker<
   private async execute(input: { task: TTask; now: Date | undefined }) {
     const { task } = input
     const { telemetry } = this.config
-    const definition = this.registry[task.kind]
-    const startedAt = new Date()
     const message: TaskExecuteMessage = { task, workerId: this.workerId }
 
     await taskExecuteChannel.tracePromise(
@@ -813,55 +862,81 @@ export class OutboxWorker<
             task,
             attributes: spanAttributes(task, this.workerId),
           },
-          () =>
-            telemetry.runWithEvent(
-              {
-                operation: 'tasks.run',
-                workerId: this.workerId,
-                task: taskEventFields(task),
-              },
-              async (event) => {
-                if (!definition) {
-                  throw new Error(`Task kind ${task.kind} is not registered.`)
-                }
-
-                const answer = await this.runHandler({ task, definition, event })
-                // Before anything reports it: spans, events, channels and hooks only see this one.
-                const outcome = storableOutcome(telemetry.redactOutcome(answer.outcome))
-                const taskOutcome = outcomeEventFields(outcome)
-
-                event.set({
-                  taskOutcome: answer.lost
-                    ? { ...taskOutcome, type: TASK_ATTEMPT_OUTCOMES.LEASE_LOST }
-                    : taskOutcome,
-                  outcome: taskEventOutcome(outcome),
-                })
-
-                message.outcome = outcome
-                telemetry.tagSpan(outcomeAttributes(outcome))
-
-                if (taskEventOutcome(outcome) === 'failed') {
-                  telemetry.failSpan(outcome.type)
-                }
-
-                try {
-                  await this.settle({
-                    task,
-                    definition,
-                    outcome,
-                    startedAt,
-                    now: input.now ?? new Date(),
-                  })
-                } catch (error) {
-                  event.set({ outcome: 'failed', settle: 'failed' })
-
-                  throw error
-                }
-              },
-            ),
+          () => this.runWithTaskEvent({ ...input, message }),
         ),
       message,
     )
+  }
+
+  /** Runs and settles a task inside its wide event, which tells an error once, then throws it. */
+  private async runWithTaskEvent(input: {
+    task: TTask
+    now: Date | undefined
+    message: TaskExecuteMessage
+  }) {
+    const { task } = input
+    const { telemetry } = this.config
+
+    const failure = await telemetry.runWithEvent(
+      { operation: 'tasks.run', workerId: this.workerId, task: taskEventFields(task) },
+      async (event) => {
+        try {
+          await this.runAndSettle({ ...input, event })
+
+          return null
+        } catch (error) {
+          event.set({ outcome: 'failed', settle: 'failed' })
+          event.error(telemetry.sanitizeError(error))
+
+          if (emitsEvents(telemetry)) {
+            this.reportedRuns.add(task)
+          }
+
+          return { error }
+        }
+      },
+    )
+
+    if (failure) {
+      throw failure.error
+    }
+  }
+
+  private async runAndSettle(input: {
+    task: TTask
+    now: Date | undefined
+    message: TaskExecuteMessage
+    event: OutboxEvent
+  }) {
+    const { event, message, task } = input
+    const { telemetry } = this.config
+    const definition = this.registry[task.kind]
+    const startedAt = new Date()
+
+    if (!definition) {
+      throw new Error(`Task kind ${task.kind} is not registered.`)
+    }
+
+    const answer = await this.runHandler({ task, definition, event })
+    // Before anything reports it: spans, events, channels and hooks only see this one.
+    const outcome = storableOutcome(telemetry.redactOutcome(answer.outcome))
+    const taskOutcome = outcomeEventFields(outcome)
+
+    event.set({
+      taskOutcome: answer.lost
+        ? { ...taskOutcome, type: TASK_ATTEMPT_OUTCOMES.LEASE_LOST }
+        : taskOutcome,
+      outcome: taskEventOutcome(outcome),
+    })
+
+    message.outcome = outcome
+    telemetry.tagSpan(outcomeAttributes(outcome))
+
+    if (taskEventOutcome(outcome) === 'failed') {
+      telemetry.failSpan(outcome.type)
+    }
+
+    await this.settle({ task, definition, outcome, startedAt, now: input.now ?? new Date() })
   }
 
   /**
@@ -904,12 +979,15 @@ export class OutboxWorker<
         const safe = telemetry.sanitizeError(error)
 
         event.error(safe)
-        telemetry.log({
-          level: 'error',
-          message: `A run of ${task.kind} failed unexpectedly.`,
-          error: safe,
-          fields: { task: taskEventFields(task), code: outcome.code },
-        })
+
+        if (!emitsEvents(telemetry)) {
+          telemetry.log({
+            level: 'error',
+            message: `A run of ${task.kind} failed unexpectedly.`,
+            error: safe,
+            fields: { task: taskEventFields(task), code: outcome.code },
+          })
+        }
       }
 
       return { outcome, lost }

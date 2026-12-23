@@ -68,6 +68,27 @@ export interface DeliveryRunInput<TTx = unknown, TReceipt = unknown> {
   plan: (recipientIds: string[]) => Promise<DeliveryPlan<TTx, TReceipt>>
 }
 
+/** A message the provider accepted. */
+export interface DeliveryMessageSentEvent<TReceipt = unknown, TDefinition = any> {
+  /** The name of the runner. */
+  name: string
+  deliveryId: string
+  /** Null for a delivery that keeps no row for each person. */
+  recipientId: string | null
+  recipient: string
+  receipt: TReceipt
+  /** What the runner was made from. Absent when it was given its `store`. */
+  definition?: TDefinition
+}
+
+/** What the runners of one outbox share. */
+export interface DeliveryDefaults<TDefinition = any> {
+  /** See `DeliveryRunnerConfig`. */
+  mayHaveLeft?: (cause: unknown) => boolean
+  /** See `DeliveryRunnerConfig`. */
+  onMessageSent?: (event: DeliveryMessageSentEvent<any, TDefinition>) => Promise<void> | void
+}
+
 export interface DeliveryRunnerConfig<TTx = unknown, TReceipt = unknown> {
   store: DeliveryStore<TTx>
   /** Names the deliveries in logs and traces, usually their task kind. */
@@ -95,12 +116,19 @@ export interface DeliveryRunnerConfig<TTx = unknown, TReceipt = unknown> {
    * Files the provider's receipt, right after the send and before the sent mark. When it throws,
    * the message stays uncertain.
    */
-  onMessageSent?: (input: {
-    deliveryId: string
-    recipientId: string | null
-    recipient: string
-    receipt: TReceipt
-  }) => Promise<any>
+  onMessageSent?: (event: DeliveryMessageSentEvent<TReceipt>) => any
+}
+
+/** A runner whose store the outbox builds, in its own database, from the definition of a delivery. */
+export interface DefinedDeliveryRunnerConfig<
+  TDefinition = any,
+  TTx = unknown,
+  TReceipt = unknown,
+> extends Omit<DeliveryRunnerConfig<TTx, TReceipt>, 'onMessageSent' | 'store'> {
+  /** The tables and the status names of the delivery, as the driver of the outbox takes them. */
+  definition: TDefinition
+  /** See `DeliveryRunnerConfig`. */
+  onMessageSent?: (event: DeliveryMessageSentEvent<TReceipt, TDefinition>) => any
 }
 
 /** What one run holds while it sends: the delivery until `expiresAt`, and whom it still has to reach. */
@@ -441,6 +469,7 @@ export class DeliveryRunner<TTx = unknown, TReceipt = unknown> {
 
       if (receipt !== null && receipt !== undefined) {
         await this.onMessageSent?.({
+          name: this.name,
           deliveryId: claim.id,
           recipientId: message.recipientId ?? null,
           recipient: message.recipient,

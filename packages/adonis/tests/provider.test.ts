@@ -2,16 +2,18 @@ import {
   createMemoryAdapter,
   createMemoryDeliveryStore,
   createMemoryInboxStore,
+  defineTasks,
   OutboxFence,
   OutboxInbox,
   OutboxOverview,
   OutboxService,
   OutboxWorker,
+  taskDone,
   taskFail,
 } from '@adonis-outbox/core'
 import type { OutboxAdapter } from '@adonis-outbox/core'
 import type { EventsList } from '@adonisjs/core/types'
-import { describe, expect, test, vi } from 'vite-plus/test'
+import { describe, expect, expectTypeOf, test, vi } from 'vite-plus/test'
 import { drivers } from '../src/drivers.js'
 import OutboxProvider from '../src/provider.js'
 import Mailer from './fixtures/app/mailer.js'
@@ -443,18 +445,81 @@ describe('events', () => {
   })
 })
 
+describe('a scoped outbox', () => {
+  const letters = defineTasks()({ letter: { internal: true, handler: async () => taskDone() } })
+
+  test('emits the same events, runs the same hooks and injects its handlers', async () => {
+    const { adapter, driver } = memoryDriver()
+    const onSettled = vi.fn<() => void>()
+    const app = await createApp({ outbox: { driver, hooks: { onSettled } } })
+    const emitter = await app.container.make('emitter')
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+    const events = emitter.fake()
+    const mailer = new Mailer()
+
+    app.container.singleton(Mailer, () => mailer)
+
+    await outbox
+      .with({ registry: letters })
+      .recordStandalone({ kind: 'letter', key: '1', createdBy: 'test', accountId: 'acme' })
+    await worker.with({ registry: letters }).processDue()
+
+    expect(adapter.tasks()).toMatchObject([{ kind: 'letter', accountId: 'acme', state: 'DONE' }])
+    expect(events.find('outbox:recorded')?.data.tasks).toMatchObject([{ kind: 'letter' }])
+    expect(events.find('outbox:settled')?.data.next.state).toBe('DONE')
+    expect(onSettled).toHaveBeenCalledOnce()
+
+    await outbox.with({}).record({ ...mail, key: 'a' })
+    await worker.with({ options: { concurrency: 1 } }).processDue()
+
+    expect(mailer.sent).toStrictEqual(['ada@example.com'])
+  })
+
+  test('is faked behind the injected class, the name and the service alike', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const outbox = await app.container.make('outbox')
+    const operations = await app.container.make(Operations)
+    const fake = outbox.fake()
+
+    await operations.outbox.record({ ...mail, key: 'a' })
+
+    expectTypeOf(fake.tasks()).items.toHaveProperty('accountId')
+
+    expect(fake.tasks()).toMatchObject([{ kind: 'mail.send', key: 'a' }])
+    expect(adapter.tasks()).toStrictEqual([])
+
+    outbox.restore()
+    await operations.outbox.record({ ...mail, key: 'b' })
+
+    expect(adapter.tasks()).toMatchObject([{ key: 'b' }])
+  })
+})
+
 describe('warmup', () => {
   test('never asks the driver, and records in memory', async () => {
     const resolver = vi.fn<() => Promise<{ adapter: OutboxAdapter; listenUrl: string }>>()
     const switches = vi.fn<() => any>()
+    const delivery = vi.fn<() => any>()
     let state: string | undefined
     let received: unknown
 
     const app = await createApp({
       warmup: true,
-      outbox: { driver: drivers.custom(resolver), switches, hooks: switches, telemetry: switches },
+      outbox: {
+        driver: drivers.custom(resolver),
+        delivery,
+        switches,
+        hooks: switches,
+        telemetry: switches,
+      },
       preload: async (service) => {
-        const outbox = await service.container.make('outbox')
+        const outbox: OutboxService<any, any, any, any, any> =
+          await service.container.make('outbox')
+
+        // A module of the application may make its runner while it loads.
+        outbox.createDeliveryRunner({ definition: { table: 'letter' } })
 
         ;({ state } = await outbox.record({ ...mail, key: 'preloaded' }))
 
@@ -476,6 +541,7 @@ describe('warmup', () => {
     expect(received).toStrictEqual({ duplicate: false, value: 'handled' })
     expect(resolver).not.toHaveBeenCalled()
     expect(switches).not.toHaveBeenCalled()
+    expect(delivery).not.toHaveBeenCalled()
   })
 })
 
@@ -522,6 +588,26 @@ describe('shutdown', () => {
     await terminated
 
     expect(adapter.tasks()[0]?.state).toBe('DONE')
+    expect(adapter.workers()).toStrictEqual([])
+  })
+
+  test('stops the workers made from the one of the application, but for those already stopped', async () => {
+    const { adapter, driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver } })
+    const worker = await app.container.make('outbox.worker')
+    const scoped = ['first', 'second'].map((workerId) => worker.with({ workerId }))
+    const [first, second] = scoped.map((each) => vi.spyOn(each, 'stop'))
+
+    for (const each of scoped) {
+      each.start()
+    }
+
+    await until(() => adapter.workers().length === 2)
+    await scoped[0]?.stop()
+    await app.terminate()
+
+    expect(first).toHaveBeenCalledOnce()
+    expect(second).toHaveBeenCalledOnce()
     expect(adapter.workers()).toStrictEqual([])
   })
 })

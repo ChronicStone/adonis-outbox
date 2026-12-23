@@ -1,6 +1,7 @@
-import type { OutboxAdapter } from './adapter.js'
+import type { DeliveryStore, OutboxAdapter } from './adapter.js'
 import { resolveOutboxOptions } from './constants.js'
 import type { OutboxOptions } from './constants.js'
+import type { DeliveryDefaults } from './delivery_runner.js'
 import { OutboxError, toError } from './errors.js'
 import { newHandler, TaskHandlers } from './handlers.js'
 import type { OutboxLifecycleHooks } from './hooks.js'
@@ -27,6 +28,7 @@ export interface OutboxConfig<
   TExtraFilters extends object = Record<never, never>,
   TSettledTxResult = any,
   TReclaimedTxResult = any,
+  TDelivery = any,
 > {
   /** Every task kind of the application, whichever worker runs it. */
   registry: TRegistry
@@ -43,6 +45,13 @@ export interface OutboxConfig<
   switchProvider?: SwitchProvider
   /** Left out, handler classes are built with `new` and no argument. */
   resolveHandler?: HandlerResolver
+  /**
+   * Builds the store of a runner made with `createDeliveryRunner({ definition })`. `TDelivery` types
+   * the definitions it takes. The Drizzle and Lucid drivers of AdonisJS give it.
+   */
+  createDeliveryStore?: (definition: TDelivery) => DeliveryStore<TTx>
+  /** What every runner made by `createDeliveryRunner` does, unless it is given its own. */
+  delivery?: DeliveryDefaults<NoInfer<TDelivery>>
 }
 
 /** The defaults filled in, for the services themselves. */

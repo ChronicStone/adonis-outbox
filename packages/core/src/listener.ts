@@ -48,9 +48,9 @@ export class NotificationListener {
   ) {
     this.outage = new Outage({
       telemetry: input.telemetry,
+      operation: 'tasks.listen',
       level: 'warn',
-      fields: { operation: 'tasks.listen', workerId: input.workerId },
-      failed: 'The LISTEN connection is down, so new tasks are only found by polling.',
+      fields: { workerId: input.workerId },
       recovered: 'The LISTEN connection is back.',
     })
   }
@@ -156,7 +156,10 @@ export class NotificationListener {
     } catch (error) {
       // Retried by the caller; polling keeps the worker correct meanwhile.
       if (!this.stopping) {
-        await this.outage.start(error)
+        await this.outage.start({
+          error,
+          message: 'The LISTEN connection is down, so new tasks are only found by polling.',
+        })
       }
     }
 

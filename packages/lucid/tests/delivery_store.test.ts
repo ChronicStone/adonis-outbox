@@ -4,12 +4,18 @@ import {
   DeliveryRunner,
   deliveryTaskOutcome,
   defineTasks,
+  OutboxService,
+  taskDone,
 } from '@adonis-outbox/core'
 import type { DeliveryMessage, DeliveryRunInput } from '@adonis-outbox/core'
 import knex from 'knex'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test'
 import { createLucidDeliveryStore } from '../src/index.js'
-import type { DeliveryRecipientTable, DeliveryTable } from '../src/index.js'
+import type {
+  DeliveryRecipientTable,
+  DeliveryTable,
+  LucidDeliveryDefinition,
+} from '../src/index.js'
 import { defined, FakeLucidDatabase, HOUR_MS, testOutbox, until, VARIANTS } from './support.js'
 
 class RefusedError extends Error {
@@ -564,6 +570,49 @@ describe.each(VARIANTS)('$name', (variant) => {
     }, 'the second run')
 
     expect(await service.getTask(task.id)).toMatchObject({ result: { sent: 1, skipped: 0 } })
+  })
+
+  it('is kept by an outbox that builds its stores, from its definition', async () => {
+    const { id, row, send } = await delivery(['ada'])
+    const sent: unknown[] = []
+
+    const service = new OutboxService({
+      registry: {},
+      adapter: outbox.adapter,
+      createDeliveryStore: (definition: LucidDeliveryDefinition) =>
+        createLucidDeliveryStore({ ...definition, db: client }),
+      delivery: {
+        onMessageSent: ({ definition, recipient }) => {
+          sent.push([definition?.deliveries.table, recipient])
+        },
+      },
+    })
+
+    const runner = service.createDeliveryRunner<Receipt>({
+      definition: { deliveries, recipients: people, columnNaming },
+    })
+
+    await runner.run({ id, ...send(accept) })
+
+    expect(await row()).toMatchObject({ [tables.status]: tables.names.SENT })
+    expect(sent).toStrictEqual([['webhook', 'ada']])
+  })
+
+  it('leaves the tasks alone while the outbox is faked, in a transaction of its own', async () => {
+    const { service } = outbox.services(
+      defineTasks()({ mail: { internal: true, handler: async () => taskDone() } }),
+    )
+
+    const before = await outbox.taskKeys()
+    const fake = service.fake()
+
+    await outbox.adapter.transaction((tx) =>
+      service.recordIn(tx, { kind: 'mail', key: 'faked', createdBy: 'test' }),
+    )
+    service.restore()
+
+    expect(fake.tasks()).toMatchObject([{ kind: 'mail', key: 'faked' }])
+    expect(await outbox.taskKeys()).toStrictEqual(before)
   })
 })
 

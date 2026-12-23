@@ -32,9 +32,15 @@ export interface OutboxTelemetry<TTask extends OutboxTask = OutboxTask> {
   addSpanEvent: (name: string, attributes?: TelemetryAttributes) => void
   tagSpan: (attributes: TelemetryAttributes) => void
   failSpan: (reason: string) => void
-  /** Runs an operation and emits one wide event for it, which starts with `fields`. */
+  /**
+   * Runs an operation and emits one wide event for it, which starts with `fields`. An operation that
+   * fails tells its error to `event.error` and does not throw here.
+   */
   runWithEvent: <T>(fields: JsonRecord, run: (event: OutboxEvent) => T | Promise<T>) => Promise<T>
-  /** A problem the engine lives through, or the end of one. An outage is told once, then its end. */
+  /**
+   * A problem the engine lives through, or the end of one. An outage is told once, then its end. What
+   * an event already tells is not logged: only a telemetry without `runWithEvent` gets it here.
+   */
   log: (entry: OutboxLogEntry) => void
   /** Stored as the `traceId` of the tasks and attempts written now. */
   getCorrelationId: () => string | null
@@ -78,10 +84,13 @@ export const resolveTelemetry = <TTask extends OutboxTask = OutboxTask>(
 ): OutboxTelemetry<TTask> =>
   new Proxy(noopTelemetry, {
     get: (defaults, property) => {
-      if (hasMethod(telemetry, property)) {
-        return telemetry[property]?.bind(telemetry)
+      if (!hasMethod(telemetry, property)) {
+        return hasMethod(defaults, property) ? defaults[property] : undefined
       }
 
-      return hasMethod(defaults, property) ? defaults[property] : undefined
+      const method = telemetry[property]
+
+      // A default stays the same function, so `emitsEvents` knows it in a telemetry resolved twice.
+      return method === defaults[property] ? method : method?.bind(telemetry)
     },
   })

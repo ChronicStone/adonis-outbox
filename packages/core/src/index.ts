@@ -49,6 +49,8 @@ export * from './outbox_worker.js'
 
 export * from './outcomes.js'
 
+export type { OutboxOverrides, OutboxWorkerOverrides } from './overrides.js'
+
 export * from './overview.js'
 
 export * from './pools.js'

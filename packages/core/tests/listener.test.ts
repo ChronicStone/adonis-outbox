@@ -2,7 +2,7 @@ import { createServer } from 'node:net'
 import type { AddressInfo, Socket } from 'node:net'
 import { describe, expect, test } from 'vite-plus/test'
 import { createMemoryAdapter, taskDone } from '../src/index.js'
-import { outbox, recordingTelemetry, until } from './support.js'
+import { loggingTelemetry, outbox, recordingTelemetry, until } from './support.js'
 
 /** A server that accepts connections and does what `onConnect` says, by default nothing at all. */
 const server = async (onConnect: (socket: Socket) => void = () => {}) => {
@@ -144,40 +144,51 @@ describe('the LISTEN connection', () => {
     }
   })
 
-  test('logs that it is down once, however many retries it takes, then that it is back', async () => {
-    const { telemetry, events, logs } = recordingTelemetry()
+  test('tells that it is down once, however many retries it takes, then that it is back', async () => {
+    const events = recordingTelemetry()
+    const logs = loggingTelemetry()
     const database = await server(postgres([]))
-    let tries = 0
 
-    const { worker } = outbox(registry, {
-      telemetry,
-      getListenUrl: () => {
-        tries += 1
+    const listen = ({ telemetry }: Pick<typeof logs, 'telemetry'>) => {
+      let tries = 0
 
-        if (tries < 4) {
-          throw new Error('no such secret')
-        }
+      const { worker } = outbox(registry, {
+        telemetry,
+        getListenUrl: () => {
+          tries += 1
 
-        return database.url
-      },
-      options: { listenRetryInitialMs: 2 },
-    })
+          if (tries < 4) {
+            throw new Error('no such secret')
+          }
+
+          return database.url
+        },
+        options: { listenRetryInitialMs: 2 },
+      })
+
+      worker.start()
+
+      return worker
+    }
+
+    const workers = [listen(events), listen(logs)]
+    const listens = () => events.events.filter((event) => event.operation === 'tasks.listen')
 
     try {
-      worker.start()
-      await until(() => logs.length === 2, 'the end of the outage')
+      await until(() => listens().length === 2, 'the end of the outage')
+      await until(() => logs.logs.length === 2, 'the log of its end')
 
-      expect(tries).toBe(4)
-      expect(logs).toMatchObject([
+      expect(listens()).toMatchObject([
+        { outcome: 'failed', error: 'no such secret' },
+        { outcome: 'recovered' },
+      ])
+      expect(events.logs).toStrictEqual([])
+      expect(logs.logs).toMatchObject([
         { level: 'warn', error: { message: 'no such secret' } },
         { level: 'info', message: 'The LISTEN connection is back.' },
       ])
-      expect(events.filter((event) => event.operation === 'tasks.listen')).toMatchObject([
-        { outcome: 'failed' },
-        { outcome: 'recovered' },
-      ])
     } finally {
-      await worker.stop()
+      await Promise.all(workers.map((worker) => worker.stop()))
       await database.close()
     }
   })

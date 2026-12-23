@@ -11,6 +11,7 @@ export { lazyHandler } from './lazy_handler.js'
 export type {
   FromApp,
   InferOutboxConfig,
+  NoDeliveryDefinition,
   OutboxConfig,
   OutboxConfigTypes,
   OutboxDriver,
@@ -19,6 +20,7 @@ export type {
   OutboxListenUrl,
   OutboxRecordInput,
   OutboxTaskOf,
+  RegisteredDeliveryDefinition,
   RegisteredExtraFilters,
   RegisteredExtraInput,
   RegisteredOutboxInbox,

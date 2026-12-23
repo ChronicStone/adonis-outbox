@@ -3,12 +3,15 @@ import {
   DELIVERY_UNCERTAIN,
   DeliveryRunner,
   deliveryTaskOutcome,
+  OutboxService,
+  taskDone,
 } from '@adonis-outbox/core'
 import type { DeliveryMessage, DeliveryRunnerConfig } from '@adonis-outbox/core'
 import { asc, eq, sql } from 'drizzle-orm'
 import { integer, jsonb, pgEnum, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import { describe, expect, test, vi } from 'vite-plus/test'
 import { createDrizzleDeliveryStore, createOutboxSchema, untaskedDelivery } from '../src/index.js'
+import type { DrizzleDeliveryDefinitionLike } from '../src/index.js'
 import { deferred, HOUR_MS, MINUTE_MS, pause, useDatabase, useOutbox } from './support.js'
 import type { TestTx } from './support.js'
 
@@ -924,4 +927,69 @@ test('finds the deliveries whose task was lost, by the table and by the plan', a
 
   expect(lostSurveys).toStrictEqual([{ id: 'in flight' }, { id: 'lost' }])
   expect(lostLetters).toStrictEqual([{ id: 'lost' }])
+})
+
+/** An outbox that makes its delivery stores from their definitions, as the driver does. */
+const buildingOutbox = () =>
+  new OutboxService({
+    registry: defineTasks()({ letter: { internal: true, handler: async () => taskDone() } }),
+    adapter,
+    createDeliveryStore: (definition: DrizzleDeliveryDefinitionLike) =>
+      createDrizzleDeliveryStore({
+        db,
+        // SAFETY: the same tables, without their Drizzle types.
+        definition: definition as typeof letterDefinition,
+      }),
+    delivery: { mayHaveLeft: (error) => !(error instanceof RefusedError) },
+  })
+
+describe('an outbox that builds its delivery stores', () => {
+  test('sends the deliveries of a definition, for one person or for each', async () => {
+    await db.insert(letters).values({ id: 'l' })
+    await db.insert(surveys).values({ id: 's', plannedAt: ago(1000).toISOString() })
+    await db.insert(people).values([
+      { id: 'a', deliveryId: 's' },
+      { id: 'b', deliveryId: 's' },
+    ])
+
+    const made = buildingOutbox()
+
+    await made
+      .createDeliveryRunner({ definition: letterDefinition })
+      .run({ id: 'l', plan: async () => ({ messages: [message('only', accept)] }) })
+    await made.createDeliveryRunner({ definition: surveyDefinition }).run({
+      id: 's',
+      plan: async (ids) => ({
+        messages: ids.map((id) => message(id, id === 'a' ? accept : refuse)),
+      }),
+    })
+
+    await expect(letter()).resolves.toMatchObject({ deliveryStatus: 'sent' })
+    // Refused, not uncertain: the outbox says which errors come before anything leaves.
+    await expect(statuses()).resolves.toStrictEqual({ a: 'reached', b: 'failed' })
+    await expect(survey()).resolves.toMatchObject({ status: 'FAILED' })
+
+    const [refused] = await db.select().from(people).where(eq(people.id, 'b'))
+
+    expect(refused?.lastError).not.toBe(DELIVERY_UNCERTAIN)
+  })
+
+  test('is faked in a transaction of this database, and still refuses the database', async () => {
+    const made = buildingOutbox()
+    const fake = made.fake()
+    const record = { ...by, kind: 'letter', key: 'l' } as const
+
+    await db.transaction((tx) => made.recordIn(tx, record))
+
+    expect(fake.tasks()).toMatchObject([{ kind: 'letter', key: 'l', state: 'QUEUED' }])
+    await expect(db.$count(schema.tasks)).resolves.toBe(0)
+    await expect(made.recordIn(db as any, record)).rejects.toMatchObject({
+      code: 'E_OUTBOX_TRANSACTION_REQUIRED',
+    })
+
+    made.restore()
+    await db.transaction((tx) => made.recordIn(tx, record))
+
+    await expect(db.$count(schema.tasks)).resolves.toBe(1)
+  })
 })

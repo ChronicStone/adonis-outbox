@@ -54,27 +54,29 @@ With a `plannedAt` column, a delivery waits for that time, and one whose `planne
 
 ```ts
 // app/services/invoice_emails.ts
-import { DELIVERY_STATUSES, DeliveryRunner } from 'adonis-outbox'
-import { createDrizzleDeliveryStore } from 'adonis-outbox/drizzle'
+import { DELIVERY_STATUSES } from 'adonis-outbox'
+import type { DrizzleDeliveryDefinition } from 'adonis-outbox/drizzle'
+import outbox from 'adonis-outbox/service'
 import { invoiceEmails } from '#database/invoice_emails'
-import { db } from '#services/db'
 import { MailRefusedError } from '#services/mail_provider'
 
 export const invoiceEmailDefinition = {
   taskKind: 'invoice.send',
   table: invoiceEmails,
   statuses: DELIVERY_STATUSES,
-}
+} satisfies DrizzleDeliveryDefinition<typeof invoiceEmails>
 
-export const invoiceEmailRunner = new DeliveryRunner({
+export const invoiceEmailRunner = outbox.createDeliveryRunner({
   name: 'invoice.send',
-  store: createDrizzleDeliveryStore({ db, definition: invoiceEmailDefinition }),
+  definition: invoiceEmailDefinition,
   // The provider answered, and its answer was no: nothing left.
   mayHaveLeft: (error) => !(error instanceof MailRefusedError),
 })
 ```
 
-`statuses` maps the names your table uses. If your `status` column means something else, name the column of the delivery `deliveryStatus`. With Lucid, use [`createLucidDeliveryStore`](./lucid.md#deliveries).
+The driver of your outbox keeps the delivery in its own database, so a requeue resets it with its task. `statuses` maps the names your table uses, and `satisfies` checks them against its column. If your `status` column means something else, name the column of the delivery `deliveryStatus`. With Lucid, pass [a Lucid definition](./lucid.md#deliveries).
+
+`outbox` exists once the app has booted, so import such a file from a handler or a controller, not from a provider.
 
 ## The handler
 
@@ -176,23 +178,19 @@ export const sendAgain = async (taskId: string, operatorId: string) =>
 Give the definition a recipient table to keep one row per person. Each person then has their own mark, so one uncertain address does not hold back the others, and a retry only reaches the people still to reach.
 
 ```ts
-import { DELIVERY_RECIPIENT_STATUSES, DELIVERY_STATUSES, DeliveryRunner } from 'adonis-outbox'
-import { createDrizzleDeliveryStore } from 'adonis-outbox/drizzle'
+import { DELIVERY_RECIPIENT_STATUSES, DELIVERY_STATUSES } from 'adonis-outbox'
+import outbox from 'adonis-outbox/service'
 import { surveys, surveyPeople } from '#database/surveys'
-import { db } from '#services/db'
 
-export const surveyRunner = new DeliveryRunner({
+export const surveyRunner = outbox.createDeliveryRunner({
   name: 'survey.send',
   options: { deliveryClaimLeaseMs: 300_000, deliveryConcurrency: 5 },
-  store: createDrizzleDeliveryStore({
-    db,
-    definition: {
-      taskKind: 'survey.send',
-      table: surveys,
-      statuses: DELIVERY_STATUSES,
-      recipients: { table: surveyPeople, statuses: DELIVERY_RECIPIENT_STATUSES },
-    },
-  }),
+  definition: {
+    taskKind: 'survey.send',
+    table: surveys,
+    statuses: DELIVERY_STATUSES,
+    recipients: { table: surveyPeople, statuses: DELIVERY_RECIPIENT_STATUSES },
+  },
 })
 ```
 
@@ -207,7 +205,6 @@ Some deliveries reach a few people and keep them in a column of their own row, w
 ```ts
 // app/services/follow_up_emails.ts
 import { DELIVERY_STATUSES } from 'adonis-outbox'
-import { createDrizzleDeliveryStore } from 'adonis-outbox/drizzle'
 import outbox from 'adonis-outbox/service'
 import { eq, sql } from 'drizzle-orm'
 import { followUpEmails } from '#database/follow_up_emails'
@@ -217,10 +214,7 @@ import { sendMail } from '#services/mail_provider'
 export const followUpRunner = outbox.createDeliveryRunner({
   name: 'follow-up.send',
   sequentialMessages: true,
-  store: createDrizzleDeliveryStore({
-    db,
-    definition: { taskKind: 'follow-up.send', table: followUpEmails, statuses: DELIVERY_STATUSES },
-  }),
+  definition: { taskKind: 'follow-up.send', table: followUpEmails, statuses: DELIVERY_STATUSES },
 })
 
 export const sendFollowUp = async (id: string, signal: AbortSignal) =>
@@ -273,31 +267,39 @@ Choose a recipient table when a delivery reaches many people, or when one uncert
 | `deliveryClaimLeaseMs` | 2 minutes | How long a run holds its delivery. Past it, the run starts no new message. Keep it longer than your slowest send. |
 | `deliveryConcurrency`  | 4         | Messages sent at once with a recipient table. Without one, they always leave one at a time.                       |
 
-A runner made with `new DeliveryRunner` does not read `config/outbox.ts`. `outbox.createDeliveryRunner` takes the same input and makes one that has the `options` and the `telemetry` of your config. What you pass to it wins:
+A runner of `outbox.createDeliveryRunner` has the `options` and the `telemetry` of your config. What you pass to it wins.
+
+## What every runner shares
+
+`delivery`, in `config/outbox.ts`, says once what your runners do, unless one says otherwise. It takes an object, or a function of the application:
 
 ```ts
-// app/services/reminders.ts
-import { DELIVERY_STATUSES } from 'adonis-outbox'
-import { createDrizzleDeliveryStore } from 'adonis-outbox/drizzle'
-import outbox from 'adonis-outbox/service'
-import { invoiceEmails } from '#database/invoice_emails'
+// config/outbox.ts
+import { defineConfig, drivers } from 'adonis-outbox'
+import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
+import { MailRefusedError } from '#services/mail_provider'
+import { tasks } from '#start/tasks'
 
-export const reminderRunner = outbox.createDeliveryRunner({
-  name: 'invoice.remind',
-  options: { deliveryConcurrency: 1 },
-  store: createDrizzleDeliveryStore({
-    db,
-    definition: {
-      taskKind: 'invoice.remind',
-      table: invoiceEmails,
-      statuses: DELIVERY_STATUSES,
+export const outboxConfig = defineConfig({
+  driver: drivers.drizzle({ db, schema: outboxSchema }),
+  tasks,
+  delivery: {
+    mayHaveLeft: (error) => !(error instanceof MailRefusedError),
+    onMessageSent: ({ definition, name, receipt, recipient }) => {
+      console.log(name, definition?.subjectType, recipient, receipt)
     },
-  }),
+  },
 })
 ```
 
-`outbox` exists once the app has booted, so import such a file from a handler or a controller, not from a provider.
+`onMessageSent` gets the `name` of the runner, `deliveryId`, `recipientId`, `recipient`, the `receipt` of the provider, and the `definition`. A Drizzle definition can have a `subjectType` for it to read: the runner itself does not.
+
+## A store of your own
+
+`outbox.createDeliveryRunner` also takes a `store` in place of the `definition`, for a delivery that lives elsewhere. `createDrizzleDeliveryStore` and `createLucidDeliveryStore` build one from a `db`. `onMessageSent` then gets no `definition`. `new DeliveryRunner({ store })` makes the same runner with nothing of your config.
+
+With `drivers.custom`, give the driver a `createDeliveryStore(definition)`. Without one, a `definition` is refused with `E_DELIVERY_STORE_NOT_CONFIGURED`.
 
 ## Find deliveries without a task
 

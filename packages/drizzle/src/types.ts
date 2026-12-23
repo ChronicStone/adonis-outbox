@@ -1,4 +1,6 @@
 import type {
+  DELIVERY_RECIPIENT_STATUSES,
+  DELIVERY_STATUSES,
   InboxMessage,
   JsonRecord,
   OutboxTask,
@@ -97,4 +99,49 @@ export interface DrizzleAdapterOptions<
   actorColumn?: AttemptColumn<TSchema>
   /** A direct Postgres URL, kept on the adapter for the worker's `listenUrl`. */
   listenUrl?: string
+}
+
+/** A column of a Drizzle table, by the values it holds. */
+interface DrizzleColumnLike {
+  readonly _: { readonly data: unknown }
+}
+
+/**
+ * Every `DrizzleDeliveryDefinition`, whatever its tables are. To check the status names against a
+ * table, write the definition with `satisfies DrizzleDeliveryDefinition<typeof table>`.
+ */
+export interface DrizzleDeliveryDefinitionLike {
+  /** The task kind that sends these deliveries. */
+  taskKind: string
+  table: Readonly<
+    Record<
+      | 'attemptCount'
+      | 'claimExpiresAt'
+      | 'claimToken'
+      | 'claimedAt'
+      | 'id'
+      | 'lastError'
+      | 'sentAt'
+      | 'status'
+      | 'updatedAt',
+      DrizzleColumnLike
+    >
+  >
+  /** Without `SKIPPED`, a delivery that reaches nobody ends as sent, or failed when it is refused. */
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- the names of a table nobody typed: `satisfies` checks them.
+  statuses: Record<Exclude<keyof typeof DELIVERY_STATUSES, 'SKIPPED'>, unknown> & {
+    SKIPPED?: unknown
+  }
+  recipients?: {
+    table: Readonly<
+      Record<
+        'attemptCount' | 'deliveryId' | 'id' | 'lastError' | 'sentAt' | 'status' | 'updatedAt',
+        DrizzleColumnLike
+      >
+    >
+    // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- the names of a table nobody typed: `satisfies` checks them.
+    statuses: Record<keyof typeof DELIVERY_RECIPIENT_STATUSES, unknown>
+  }
+  /** For the application: what its messages are filed under. The store does not read it. */
+  subjectType?: string
 }

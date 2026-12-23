@@ -1,56 +1,57 @@
 import { randomUUID } from 'node:crypto'
-import type { MemoryTransaction, OutboxTask } from '@adonis-outbox/core'
+import type {
+  DeliveryMessageSentEvent,
+  MemoryTransaction,
+  OutboxService,
+  OutboxTask,
+} from '@adonis-outbox/core'
 import { configProvider } from '@adonisjs/core'
 import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import knex from 'knex'
-import type { Knex } from 'knex'
-import { Pool } from 'pg'
 import { describe, expect, onTestFinished, test, vi } from 'vite-plus/test'
 import { createOutboxSchema, generateDrizzleOutboxSql } from '../src/drizzle.js'
-import { createMemoryAdapter, drivers } from '../src/index.js'
+import { createMemoryAdapter, createMemoryDeliveryStore, drivers } from '../src/index.js'
 import { createOutboxTables } from '../src/lucid.js'
 import type { OutboxDriver } from '../src/types.js'
+import { createPool, DATABASE_URL, FakeLucid } from './database.js'
 import { createApp } from './support.js'
-
-const DATABASE_URL =
-  process.env.TEST_DATABASE_URL ?? 'postgresql://outbox:outbox@localhost:5452/outbox_test'
 
 const mail = { kind: 'mail.send', createdBy: 'test', payload: { to: 'ada@example.com' } } as const
 
 const event = { consumer: 'stripe', messageId: 'evt_1' }
 
-/** A Postgres schema of its own, dropped with the test. */
-const createPool = async () => {
-  const name = `adonis_test_${randomUUID().replaceAll('-', '')}`
-  const pool = new Pool({ connectionString: DATABASE_URL, options: `-c search_path=${name}` })
+/** One message in one row, with the names of its own statuses. */
+const letters = pgTable('letter', {
+  id: text().primaryKey(),
+  status: text({ enum: ['waiting', 'sending', 'gone', 'failed'] })
+    .notNull()
+    .default('waiting'),
+  attemptCount: integer('attempt_count').notNull().default(0),
+  claimToken: text('claim_token'),
+  claimedAt: timestamp('claimed_at', { withTimezone: true }),
+  claimExpiresAt: timestamp('claim_expires_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
 
-  await pool.query(`create schema ${name}`)
-  onTestFinished(async () => {
-    await pool.query(`drop schema ${name} cascade`)
-    await pool.end()
-  })
+const LETTER_TABLE = `create table letter (
+  id text primary key, status text not null default 'waiting', attempt_count int not null default 0,
+  claim_token text, claimed_at timestamptz, claim_expires_at timestamptz, last_error text,
+  sent_at timestamptz, updated_at timestamptz not null default now()
+)`
 
-  return { name, pool }
-}
+const LETTER_STATUSES = {
+  PLANNED: 'waiting',
+  PROCESSING: 'sending',
+  SENT: 'gone',
+  FAILED: 'failed',
+} as const
 
-/** Answers like the `Database` service of `@adonisjs/lucid`, over one Knex client. */
-class FakeLucid {
-  readonly connections: (string | undefined)[] = []
-
-  constructor(private readonly client: Knex) {}
-
-  connection(name?: string) {
-    this.connections.push(name)
-
-    const { client } = this
-
-    return {
-      getWriteClient: () => client,
-      transaction: async <T>(run: (tx: { knexClient: Knex.Transaction }) => Promise<T>) =>
-        client.transaction(async (trx) => run(Object.assign(trx, { knexClient: trx }))),
-    }
-  }
-}
+const letterPlan = (recipient: string) => async () => ({
+  messages: [{ recipient, prepare: async () => ({ send: async () => ({ id: 'receipt' }) }) }],
+})
 
 describe('drivers.drizzle', () => {
   test('keeps the tasks in the database the application gives', async () => {
@@ -157,6 +158,88 @@ describe('drivers.drizzle', () => {
 
     expect(resolved).toMatchObject({ listenUrl: DATABASE_URL })
   })
+
+  test('keeps the deliveries of a definition in the same database', async () => {
+    const { pool } = await createPool()
+    const schema = createOutboxSchema()
+    const db = drizzle({ client: pool })
+    const onMessageSent = vi.fn<(event: DeliveryMessageSentEvent) => void>()
+    const mayHaveLeft = vi.fn<(cause: unknown) => boolean>(() => false)
+
+    await pool.query(LETTER_TABLE)
+    await db.insert(letters).values([{ id: 'sent' }, { id: 'refused' }])
+
+    const app = await createApp({
+      outbox: {
+        driver: drivers.drizzle({ db: async () => db, schema }),
+        delivery: async () => ({ mayHaveLeft, onMessageSent }),
+      },
+    })
+
+    const outbox: OutboxService<any, any, any, any, any> = await app.container.make('outbox')
+
+    const definition = {
+      taskKind: 'mail.send',
+      table: letters,
+      statuses: LETTER_STATUSES,
+      subjectType: 'letter',
+    }
+
+    const runner = outbox.createDeliveryRunner({ definition, name: 'letter' })
+
+    await expect(runner.run({ id: 'sent', plan: letterPlan('ada') })).resolves.toMatchObject({
+      sent: 1,
+    })
+    expect(onMessageSent).toHaveBeenCalledExactlyOnceWith({
+      name: 'letter',
+      deliveryId: 'sent',
+      recipientId: null,
+      recipient: 'ada',
+      receipt: { id: 'receipt' },
+      definition,
+    })
+
+    const refusal = new Error('refused')
+
+    const statuses = async () => {
+      const rows = await db.select().from(letters).orderBy(letters.id)
+
+      return rows.map((row) => row.status)
+    }
+
+    await runner.run({
+      id: 'refused',
+      plan: async () => ({
+        messages: [
+          {
+            recipient: 'bob',
+            prepare: async () => ({
+              send: async () => {
+                throw refusal
+              },
+            }),
+          },
+        ],
+      }),
+    })
+
+    expect(mayHaveLeft).toHaveBeenCalledExactlyOnceWith(refusal)
+    await expect(statuses()).resolves.toStrictEqual(['failed', 'gone'])
+
+    // A requeue resets the delivery with its task, in one transaction.
+    await expect(
+      db.transaction(async (tx) => {
+        await runner.reset({ id: 'refused', tx })
+
+        throw new Error('rolled back')
+      }),
+    ).rejects.toThrow('rolled back')
+    await expect(statuses()).resolves.toStrictEqual(['failed', 'gone'])
+
+    await db.transaction((tx) => runner.reset({ id: 'refused', tx }))
+
+    await expect(statuses()).resolves.toStrictEqual(['waiting', 'gone'])
+  })
 })
 
 describe('drivers.lucid', () => {
@@ -204,6 +287,50 @@ describe('drivers.lucid', () => {
     expect(messages).toMatchObject([{ consumer: 'stripe', message_id: 'evt_1' }])
     expect(new Set(database.connections)).toStrictEqual(new Set(['jobs']))
   })
+
+  test.each([
+    ['of the outbox', { schema: { columnNaming: 'snake_case' } }, {}],
+    [
+      'of the definition',
+      { schema: { columnNaming: 'camelCase' } },
+      { columnNaming: 'snake_case' },
+    ],
+  ] as const)(
+    'keeps the deliveries of a definition there too, by the column names %s',
+    async (_, options, naming) => {
+      const { name, pool } = await createPool()
+      const client = knex({ client: 'pg', connection: DATABASE_URL, searchPath: [name] })
+      const database = new FakeLucid(client)
+
+      onTestFinished(async () => client.destroy())
+      await pool.query(LETTER_TABLE)
+      await pool.query(`insert into letter (id) values ('sent')`)
+
+      const app = await createApp({
+        outbox: { driver: drivers.lucid({ ...options, connectionName: 'jobs' }) },
+      })
+
+      app.container.singleton('lucid.db' as any, () => database as any)
+
+      const outbox: OutboxService<any, any, any, any, any> = await app.container.make('outbox')
+
+      const runner = outbox.createDeliveryRunner({
+        definition: {
+          ...naming,
+          deliveries: { table: 'letter', statuses: { ...LETTER_STATUSES, SKIPPED: null } },
+        },
+      })
+
+      await expect(runner.run({ id: 'sent', plan: letterPlan('ada') })).resolves.toMatchObject({
+        sent: 1,
+      })
+
+      const { rows } = await pool.query('select id, status, attempt_count from letter')
+
+      expect(rows).toStrictEqual([{ id: 'sent', status: 'gone', attempt_count: 1 }])
+      expect(new Set(database.connections)).toStrictEqual(new Set(['jobs']))
+    },
+  )
 })
 
 describe('drivers.memory', () => {
@@ -236,6 +363,27 @@ describe('drivers.memory', () => {
 })
 
 describe('drivers.custom', () => {
+  test('keeps the `this` of a driver that builds its own delivery stores', async () => {
+    class Driver {
+      readonly adapter = createMemoryAdapter()
+      readonly tables: string[] = []
+
+      createDeliveryStore({ table }: { table: string }) {
+        this.tables.push(table)
+
+        return createMemoryDeliveryStore({ database: this.adapter.database })
+      }
+    }
+
+    const driver = new Driver()
+    const app = await createApp({ outbox: { driver: drivers.custom(() => driver) } })
+    const outbox: OutboxService<any, any, any, any, any> = await app.container.make('outbox')
+
+    outbox.createDeliveryRunner({ definition: { table: 'letter' } })
+
+    expect(driver.tables).toStrictEqual(['letter'])
+  })
+
   test('gives the application to the resolver, synchronous or not', async () => {
     const app = await createApp()
     const adapter = createMemoryAdapter()

@@ -95,6 +95,29 @@ describe('recording', () => {
     expect(adapter.tasks().map((task) => task.serialKey)).toStrictEqual(['provider', 'mine', null])
   })
 
+  test('takes a serial key that may be undefined, whichever way it records', async () => {
+    const { adapter, service } = outbox(registry)
+
+    const input = (key: string, serialKey?: string | null) => ({
+      ...base,
+      kind: 'sync' as const,
+      key,
+      serialKey,
+    })
+
+    await adapter.transaction((tx) => service.recordIn(tx, input('1')))
+    await service.recordStandalone(input('2'))
+    await service.recordMany([input('3')])
+    await service.recordStandalone({ ...base, kind: 'mail', key: '4', serialKey: undefined })
+
+    expect(adapter.tasks().map((task) => task.serialKey)).toStrictEqual([
+      'provider',
+      'provider',
+      'provider',
+      null,
+    ])
+  })
+
   test('exists only if its transaction commits', async () => {
     const { adapter, service } = outbox(registry)
 
@@ -1070,6 +1093,16 @@ describe('finding the hooks of a handler without running it', () => {
         async () => import(here),
         () => { return import(here) },
         async function () { return import(here) },
+        function load() { return import(here) },
+        { async load() { return import(here) } }.load,
+        ( ) => ( import(here) ),
+        async () => await import(here),
+        async () => { return await import(here); },
+        () => /* the mail */ import(/* webpackChunkName: "mail" */ here),
+        () => {
+          // Only when it is needed.
+          return import(here)
+        },
       ]
     `
 
@@ -1084,6 +1117,82 @@ describe('finding the hooks of a handler without running it', () => {
     }
 
     expect(calls).toStrictEqual(loaders.flatMap(() => ['abandon', 'requeue']))
+  })
+
+  test('finds them behind what a build makes of an import()', async () => {
+    const source = `
+      export const calls = []
+      const exports_mail = {
+        default: class {
+          async abandon() { calls.push('abandon') }
+          async requeue() { calls.push('requeue') }
+        }
+      }
+      const init_mail = () => {}
+      const require_mail = () => exports_mail
+      const require = () => exports_mail
+      const __toESM = (module) => module
+      const __importStar = __toESM
+      const _interop_require_wildcard = __toESM
+      const _interopRequireWildcard = __toESM
+      export const loaders = [
+        // Bun, and Bun without its names.
+        () => Promise.resolve().then(() => exports_mail),
+        async()=>await Promise.resolve().then(()=>exports_mail),
+        () => Promise.resolve().then(() => (init_mail(), exports_mail)),
+        // esbuild and Rolldown.
+        () => Promise.resolve().then(() => __toESM(require_mail())),
+        // TypeScript, Babel and SWC to CommonJS.
+        () => Promise.resolve().then(() => __importStar(require('./mail.js'))),
+        function () { return Promise.resolve().then(function () { return __importStar(require('./mail.js')); }); },
+        () => Promise.resolve().then(() => _interopRequireWildcard(require('./mail.js'))),
+        ()=>Promise.resolve().then(()=>/*#__PURE__*/ _interop_require_wildcard(require('./mail.js'))),
+      ]
+    `
+
+    const { calls, loaders } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
+
+    for (const load of loaders) {
+      const setup = outbox(defineTasks()({ mail: { internal: true, handler: load } }))
+      const { id } = await setup.service.record({ ...base, kind: 'mail', key: '1' })
+
+      await setup.service.cancel({ taskId: id, reason: 'x' })
+      await setup.service.requeue({ taskId: id, reason: 'x' })
+    }
+
+    expect(calls).toStrictEqual(loaders.flatMap(() => ['abandon', 'requeue']))
+  })
+
+  test('never runs a handler that only looks like a loader', async () => {
+    const source = `
+      export const ran = []
+      const send = () => { ran.push('sent') }
+      const mail = { send }
+      const here = import.meta.url
+      export const handlers = [
+        () => Promise.resolve().then(() => send()),
+        () => Promise.resolve().then(() => mail.send()),
+        () => Promise.resolve().then(() => (send(), mail)),
+        () => Promise.resolve().then(() => mail).then(send),
+        async () => { return (await import(here)).handlers.map(send) },
+        async () => (await import(here)).handlers.map(send),
+        () => (import(here), send()),
+        async () => { await import(here); return send() },
+        async () => { const { handlers } = await import(here); return send() },
+      ]
+    `
+
+    const { handlers, ran } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
+
+    for (const each of handlers) {
+      const setup = outbox(defineTasks()({ mail: { internal: true, handler: each } }))
+      const { id } = await setup.service.record({ ...base, kind: 'mail', key: '1' })
+
+      await setup.service.cancel({ taskId: id, reason: 'x' })
+      await setup.service.requeue({ taskId: id, reason: 'x' })
+    }
+
+    expect(ran).toStrictEqual([])
   })
 
   test('finds them behind a lazy import, a class and an object', async () => {
@@ -1123,8 +1232,8 @@ describe('finding the hooks of a handler without running it', () => {
       defineTasks()({
         mail: {
           internal: true,
-          // The test runner rewrites import(), so its source no longer tells.
-          handler: markLazyHandler(() => import('./fixtures/lazy_handler.js')),
+          // The test runner rewrites import().
+          handler: () => import('./fixtures/lazy_handler.js'),
         },
       }),
     )

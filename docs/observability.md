@@ -113,7 +113,7 @@ declare module 'adonis-outbox' {
 
 There are also `onReclaimedInTx` and `onReclaimed`, for the tasks of a dead worker, then `onExhausted` and `onCancelled`. A task that fails because its worker died goes through the reclaim hooks, not the settle ones. The hooks after commit cannot undo anything, so an error there is only logged.
 
-`hooks`, `switches` and `telemetry` also take a function of the application, `async (app) => ({ ... })`, to get services from the container.
+`hooks`, `switches`, `telemetry` and `delivery` also take a function of the application, `async (app) => ({ ... })`, to get services from the container.
 
 ## Telemetry
 
@@ -122,7 +122,7 @@ There are also `onReclaimedInTx` and `onReclaimed`, for the tasks of a dead work
 | Method                                             | What it is for                                                                  |
 | -------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `runWithEvent`                                     | One wide event for each run, reclaim, and outage of the polling or of `LISTEN`  |
-| `log`                                              | Problems the engine recovers from by itself, and when they are over             |
+| `log`                                              | What no event tells: a hook that failed, a message that could not be sent       |
 | `getCorrelationId`                                 | Stored as `traceId` on the tasks and attempts written now                       |
 | `getActiveCause`                                   | Stored as `causedBy` on a recorded task, such as `user:12` or `task:<id>`       |
 | `reportBacklog`                                    | A sample of the queue every 30 seconds, per kind                                |
@@ -132,7 +132,9 @@ There are also `onReclaimedInTx` and `onReclaimed`, for the tasks of a dead work
 
 Without `telemetry`, the engine's own warnings go to the AdonisJS logger. Once you give one, include `log`, or they are dropped.
 
-A polling step or a `LISTEN` connection that keeps failing is logged once when it starts and once, at level `info`, when it works again. The steps of the poll are independent: a `reportBacklog` or an `onReclaimedInTx` that throws does not stop the worker from running tasks.
+An error is told once. With a `runWithEvent` of yours, the error of a run or of an outage goes to `event.error`, and is not logged too. Without one, it goes to `log`.
+
+An outage is told once when it starts and once when it is over, whatever the number of polls or retries in between. `runWithEvent` gets `{ operation: 'tasks.poll', workerId, step, outcome: 'failed' }`, then `outcome: 'recovered'` when every step of the poll that failed works again. A step that starts to fail while another one does is part of the same outage. `LISTEN` does the same with `tasks.listen`. The steps of the poll are independent: a `reportBacklog` or an `onReclaimedInTx` that throws does not stop the worker from running tasks.
 
 `runInSpan` receives the whole task row. `OutboxTelemetry` takes the type of that row, so your own columns are typed too:
 

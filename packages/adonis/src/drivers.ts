@@ -1,4 +1,5 @@
 import type {
+  DeliveryStore,
   InboxStore,
   MemoryAdapterOptions,
   MemoryTransaction,
@@ -9,6 +10,7 @@ import type { DrizzleDatabase, DrizzleInboxStoreOptions } from '@adonis-outbox/d
 import type {
   DrizzleAdapterOptions,
   DrizzleDatabaseLike,
+  DrizzleDeliveryDefinitionLike,
   InferDrizzleTransaction,
   InferOutboxExtraFilters,
   InferOutboxExtraInput,
@@ -22,6 +24,7 @@ import type {
   ExtraTaskInput,
   ExtraTaskRow,
   LucidDatabaseLike,
+  LucidDeliveryDefinition,
   LucidOutboxSchemaOptions,
   LucidTransactionLike,
   TransactionOf,
@@ -29,7 +32,7 @@ import type {
 import { configProvider } from '@adonisjs/core'
 import type { ApplicationService, ContainerBindings } from '@adonisjs/core/types'
 import { fromApp } from './from_app.js'
-import type { FromApp, OutboxDriver, OutboxDriverProvider } from './types.js'
+import type { FromApp, NoDeliveryDefinition, OutboxDriver, OutboxDriverProvider } from './types.js'
 
 export interface DrizzleDriverOptions<
   TDb extends DrizzleDatabaseLike,
@@ -102,12 +105,13 @@ export const drivers = {
     InferOutboxTaskRow<TSchema>,
     InferDrizzleTransaction<TDb>,
     InferOutboxExtraInput<TSchema>,
-    InferOutboxExtraFilters<TSchema>
+    InferOutboxExtraFilters<TSchema>,
+    DrizzleDeliveryDefinitionLike
   > {
     const { db, listenUrl, ...adapterOptions } = options
 
     return configProvider.create(async (app) => {
-      const { createDrizzleAdapter, createDrizzleInboxStore } =
+      const { createDrizzleAdapter, createDrizzleDeliveryStore, createDrizzleInboxStore } =
         await import('@adonis-outbox/drizzle')
 
       const connection: any = await fromApp(app, db)
@@ -127,7 +131,14 @@ export const drivers = {
       const inboxStore: InboxStore<any> | undefined =
         inbox && createDrizzleInboxStore<DrizzleDatabase>({ db: connection, schema: { inbox } })
 
-      return { adapter, inboxStore, listenUrl }
+      const createDeliveryStore = (definition: DrizzleDeliveryDefinitionLike): DeliveryStore<any> =>
+        createDrizzleDeliveryStore<DrizzleDatabase, any, any>({
+          db: connection,
+          // SAFETY: the same tables, without their Drizzle types.
+          definition: definition as any,
+        })
+
+      return { adapter, inboxStore, createDeliveryStore, listenUrl }
     })
   },
 
@@ -141,15 +152,14 @@ export const drivers = {
     OutboxTask & ExtraTaskRow<TColumns>,
     AppLucidTransaction,
     ExtraTaskInput<TColumns>,
-    ExtraTaskFilters<ExtraTaskRow<TColumns>, TFilterColumns>
+    ExtraTaskFilters<ExtraTaskRow<TColumns>, TFilterColumns>,
+    LucidDeliveryDefinition
   > {
     const { conflictMergeColumns, connectionName, filterColumns, listenUrl, schema } = options
 
     return configProvider.create(async (app) => {
-      const [{ createLucidAdapter, createLucidInboxStore }, database] = await Promise.all([
-        import('@adonis-outbox/lucid'),
-        lucidDatabase(app),
-      ])
+      const [{ createLucidAdapter, createLucidDeliveryStore, createLucidInboxStore }, database] =
+        await Promise.all([import('@adonis-outbox/lucid'), lucidDatabase(app)])
 
       const db = lucidConnection(database, connectionName)
 
@@ -162,7 +172,14 @@ export const drivers = {
 
       const inboxStore: InboxStore<any> = createLucidInboxStore({ ...schema, db })
 
-      return { adapter, inboxStore, listenUrl }
+      const createDeliveryStore = (definition: LucidDeliveryDefinition): DeliveryStore<any> =>
+        createLucidDeliveryStore({
+          ...definition,
+          columnNaming: definition.columnNaming ?? schema?.columnNaming,
+          db,
+        })
+
+      return { adapter, inboxStore, createDeliveryStore, listenUrl }
     })
   },
 
@@ -172,7 +189,13 @@ export const drivers = {
     TExtraFilters extends object = Record<never, never>,
   >(
     options?: MemoryAdapterOptions<TExtra, TExtraFilters>,
-  ): OutboxDriverProvider<OutboxTask & TExtra, MemoryTransaction, Partial<TExtra>, TExtraFilters> {
+  ): OutboxDriverProvider<
+    OutboxTask & TExtra,
+    MemoryTransaction,
+    Partial<TExtra>,
+    TExtraFilters,
+    NoDeliveryDefinition
+  > {
     return configProvider.create(async () => {
       const { createMemoryAdapter, createMemoryInboxStore } = await import('@adonis-outbox/core')
       const adapter = createMemoryAdapter(options)
@@ -182,13 +205,19 @@ export const drivers = {
   },
 
   /** An adapter of your own. */
-  custom<TTask extends OutboxTask, TTx, TExtraInput extends object, TExtraFilters extends object>(
+  custom<
+    TTask extends OutboxTask,
+    TTx,
+    TExtraInput extends object,
+    TExtraFilters extends object,
+    TDelivery = NoDeliveryDefinition,
+  >(
     resolver: (
       app: ApplicationService,
     ) =>
-      | OutboxDriver<TTask, TTx, TExtraInput, TExtraFilters>
-      | Promise<OutboxDriver<TTask, TTx, TExtraInput, TExtraFilters>>,
-  ): OutboxDriverProvider<TTask, TTx, TExtraInput, TExtraFilters> {
+      | OutboxDriver<TTask, TTx, TExtraInput, TExtraFilters, TDelivery>
+      | Promise<OutboxDriver<TTask, TTx, TExtraInput, TExtraFilters, TDelivery>>,
+  ): OutboxDriverProvider<TTask, TTx, TExtraInput, TExtraFilters, TDelivery> {
     return configProvider.create(async (app) => {
       const driver = await resolver(app)
 

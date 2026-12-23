@@ -50,19 +50,70 @@ export const markLazyHandler = <TLoader extends TaskHandlerLoader>(loader: TLoad
 
 export const isLazyHandler = (handler: TaskHandlerCallable): boolean => LAZY_HANDLER in handler
 
-/** `() => import('./handler.js')`, or the same with a `return`. */
-const LOADER_SOURCE =
-  /^\s*(?:async\s*)?(?:\(\s*\)\s*=>|function\s*\(\s*\))\s*(?:\{\s*return\s+)?import\s*\(/u
+/** Spaces and comments, which bundlers add around what they rewrite. */
+const GAP = String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)*`
+
+const NAME = String.raw`[\w$]+`
+
+/** The start of an arrow or of a function without parameters. */
+const ARROW = String.raw`\(${GAP}\)${GAP}=>`
+const FUNCTION = String.raw`(?:function\b${GAP})?(?:${NAME}${GAP})?\(${GAP}\)${GAP}(?=\{)`
+
+const RETURN = String.raw`${GAP}(?:\{${GAP}return\b${GAP})?`
+
+/** Everything of a loader up to what it returns. */
+const LOADER = String.raw`^${GAP}(?:async\b${GAP})?(?:${ARROW}|${FUNCTION})${RETURN}`
+
+const OPEN = String.raw`(?:\(|await\b)${GAP}`
+
+/** What closes a function that does nothing else. */
+const END = String.raw`(?:${GAP}[;)}])*${GAP}$`
+
+/** `import(`, or what Vite turns it into, in the tests of an application for example. */
+const IMPORT = String.raw`(?:import|__vite_ssr_dynamic_import__)${GAP}\(`
+
+const REQUIRE = String.raw`require(?:_${NAME})?\([^()]*\)`
+
+/** What a build puts in the place of a module. */
+const BUILT_MODULE = [
+  // `exports_mail`
+  String.raw`${NAME}(?=${GAP}[;)}])`,
+  // `(init_mail(), exports_mail)`, for a module that runs on first use
+  String.raw`\(${GAP}init_${NAME}\(\)${GAP},${GAP}${NAME}${GAP}\)`,
+  // `require('./mail')`, `__toESM(require_mail())` or `__importStar(require('./mail'))`
+  String.raw`(?:(?:__toESM|__importStar|_interop_?[rR]equire_?[wW]ildcard)\(${GAP})?${REQUIRE}`,
+].join('|')
+
+/** The sources that load a module and do nothing else. */
+const LOADER_SOURCES = [
+  // `() => import('./mail.js')`
+  new RegExp(`${LOADER}${IMPORT}`, 'u'),
+  // `async () => await import('./mail.js')`. Nothing may follow, or it could use what it loads.
+  new RegExp(String.raw`${LOADER}(?:${OPEN})+${IMPORT}[^()]*\)${END}`, 'u'),
+  // `() => Promise.resolve().then(() => exports_mail)`, as builds write it
+  new RegExp(
+    String.raw`${LOADER}(?:${OPEN})*Promise${GAP}\.resolve\(\)${GAP}\.then\(${GAP}(?:${ARROW}|${FUNCTION})${RETURN}(?:${BUILT_MODULE})${END}`,
+    'u',
+  ),
+]
 
 /**
  * Whether a function loads a module, as opposed to being the handler itself. Only asked before the
  * function ever ran, because calling it to find out would do the work.
  *
- * A marked function is a loader. Any other is one only when its source is a bare `import()`, so a
- * handler never runs by mistake. A build that rewrites `import()` needs `markLazyHandler`.
+ * A marked function is a loader. Any other is one only when its source loads a module and does
+ * nothing else, so a handler never runs by mistake. A build that drops or renames what these
+ * patterns read needs `markLazyHandler`.
  */
-const readsAsLoader = (handler: TaskHandlerCallable) =>
-  isLazyHandler(handler) || LOADER_SOURCE.test(Function.prototype.toString.call(handler))
+const readsAsLoader = (handler: TaskHandlerCallable) => {
+  if (isLazyHandler(handler)) {
+    return true
+  }
+
+  const source = Function.prototype.toString.call(handler)
+
+  return LOADER_SOURCES.some((loads) => loads.test(source))
+}
 
 /** Runs the handlers of a registry, whichever way each one was declared. */
 export class TaskHandlers {

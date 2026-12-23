@@ -1,24 +1,32 @@
 import type {
+  DeliveryRunner,
+  DeliveryStore,
   MemoryTransaction,
   OutboxAdapter,
   OutboxFence,
   OutboxInbox,
+  OutboxService,
   OutboxTask,
   TaskOutcome,
 } from '@adonis-outbox/core'
 import { createMemoryAdapter, defineTasks, taskDone } from '@adonis-outbox/core'
 import type { ContainerBindings, EventsList } from '@adonisjs/core/types'
 import vine from '@vinejs/vine'
-import { text } from 'drizzle-orm/pg-core'
+import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { expect, expectTypeOf, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { createOutboxSchema } from '../src/drizzle.js'
-import type { InferDrizzleTransaction } from '../src/drizzle.js'
+import type {
+  DrizzleDeliveryDefinition,
+  DrizzleDeliveryDefinitionLike,
+  InferDrizzleTransaction,
+} from '../src/drizzle.js'
 import { defineConfig, drivers } from '../src/index.js'
-import type { LucidTransactionLike } from '../src/lucid.js'
+import type { LucidDeliveryDefinition, LucidTransactionLike } from '../src/lucid.js'
 import type {
   InferOutboxConfig,
+  NoDeliveryDefinition,
   OutboxRecordInput,
   OutboxTaskOf,
   RegisteredExtraInput,
@@ -198,6 +206,135 @@ test('telemetry reads the columns of the driver without a cast', () => {
 
   expect(config.telemetry).toBeTypeOf('object')
   expect(built.telemetry).toBeTypeOf('function')
+})
+
+/** The outbox a configuration gives. */
+type OutboxOf<TConfig extends { readonly '~types'?: object }> =
+  InferOutboxConfig<TConfig> extends {
+    tx: infer TTx
+    delivery: infer TDelivery
+  }
+    ? OutboxService<
+        typeof tasks,
+        OutboxTask,
+        TTx,
+        Record<never, never>,
+        Record<never, never>,
+        TDelivery
+      >
+    : never
+
+test('a delivery runner takes the definition of the driver, and its transaction', () => {
+  const letters = pgTable('letter', {
+    id: text().primaryKey(),
+    status: text({ enum: ['waiting', 'sending', 'gone', 'failed'] }).notNull(),
+    attemptCount: integer().notNull(),
+    claimToken: text(),
+    claimedAt: timestamp(),
+    claimExpiresAt: timestamp(),
+    lastError: text(),
+    sentAt: timestamp(),
+    updatedAt: timestamp().notNull(),
+  })
+
+  const statuses = {
+    PLANNED: 'waiting',
+    PROCESSING: 'sending',
+    SENT: 'gone',
+    FAILED: 'failed',
+  } as const
+
+  const drizzleConfig = defineConfig({
+    driver: drivers.drizzle({ db, schema: createOutboxSchema() }),
+    tasks,
+    delivery: {
+      mayHaveLeft: (cause) => cause instanceof TypeError,
+      onMessageSent: ({ definition, name }) => {
+        expectTypeOf(definition).toEqualTypeOf<DrizzleDeliveryDefinitionLike | undefined>()
+        expectTypeOf(name).toEqualTypeOf<string>()
+      },
+    },
+  })
+
+  const lucidConfig = defineConfig({ driver: drivers.lucid(), tasks })
+  const memoryConfig = defineConfig({ driver: drivers.memory(), tasks })
+  const adapter = createMemoryAdapter()
+
+  const customConfig = defineConfig({
+    driver: drivers.custom(() => ({
+      adapter,
+      createDeliveryStore: (_: { site: string }): DeliveryStore<MemoryTransaction> => ({}) as any,
+    })),
+    tasks,
+  })
+
+  const bareConfig = defineConfig({ driver: drivers.custom(() => ({ adapter })), tasks })
+
+  expectTypeOf<
+    InferOutboxConfig<typeof drizzleConfig>['delivery']
+  >().toEqualTypeOf<DrizzleDeliveryDefinitionLike>()
+  expectTypeOf<
+    InferOutboxConfig<typeof lucidConfig>['delivery']
+  >().toEqualTypeOf<LucidDeliveryDefinition>()
+  expectTypeOf<InferOutboxConfig<typeof customConfig>['delivery']>().toEqualTypeOf<{
+    site: string
+  }>()
+  // Neither has a place to keep a delivery.
+  expectTypeOf<
+    InferOutboxConfig<typeof memoryConfig>['delivery']
+  >().toEqualTypeOf<NoDeliveryDefinition>()
+  expectTypeOf<
+    InferOutboxConfig<typeof bareConfig>['delivery']
+  >().toEqualTypeOf<NoDeliveryDefinition>()
+
+  // Only compiled: each mistake must be refused.
+  const made = (
+    drizzleOutbox: OutboxOf<typeof drizzleConfig>,
+    lucidOutbox: OutboxOf<typeof lucidConfig>,
+    memoryOutbox: OutboxOf<typeof memoryConfig>,
+  ) => {
+    const definition = {
+      taskKind: 'mail.send',
+      table: letters,
+      statuses,
+    } satisfies DrizzleDeliveryDefinition<typeof letters>
+
+    const runner = drizzleOutbox.createDeliveryRunner({
+      definition,
+      name: 'letter',
+      sequentialMessages: true,
+    })
+
+    expectTypeOf(runner).toEqualTypeOf<
+      DeliveryRunner<InferDrizzleTransaction<NodePgDatabase>, unknown>
+    >()
+
+    drizzleOutbox.createDeliveryRunner<{ id: string }>({
+      definition,
+      onMessageSent: async ({ receipt }) => {
+        expectTypeOf(receipt).toEqualTypeOf<{ id: string }>()
+      },
+    })
+    // A definition that says its type is taken too.
+    drizzleOutbox.createDeliveryRunner({
+      // SAFETY: only compiled.
+      definition: definition as DrizzleDeliveryDefinition,
+    })
+    // @ts-expect-error -- a delivery table has more columns
+    drizzleOutbox.createDeliveryRunner({ definition: { ...definition, table: { id: letters.id } } })
+    // @ts-expect-error -- no name for a delivery that was sent
+    drizzleOutbox.createDeliveryRunner({ definition: { ...definition, statuses: { FAILED: 'a' } } })
+
+    lucidOutbox.createDeliveryRunner({
+      definition: { deliveries: { table: 'letter' }, recipients: { table: 'reader' } },
+    })
+    // @ts-expect-error -- the definition of another driver
+    lucidOutbox.createDeliveryRunner({ definition })
+    // @ts-expect-error -- this driver keeps no delivery
+    memoryOutbox.createDeliveryRunner({ definition })
+  }
+
+  expect(made).toBeTypeOf('function')
 })
 
 // Only compiled: each mistake must be refused.

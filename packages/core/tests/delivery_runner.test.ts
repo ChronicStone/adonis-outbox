@@ -9,9 +9,11 @@ import {
   deliveryTaskOutcome,
   defineTasks,
   MemoryDatabase,
+  OutboxService,
 } from '../src/index.js'
 import type {
   DeliveryMessage,
+  DeliveryMessageSentEvent,
   DeliveryPlan,
   DeliveryRunnerConfig,
   MemoryTransaction,
@@ -336,6 +338,7 @@ describe('a single message', () => {
     expect(onMessageSent.mock.calls).toStrictEqual([
       [
         {
+          name: 'delivery',
           deliveryId: 'd',
           recipientId: 'a',
           recipient: 'a@example.test',
@@ -1211,6 +1214,11 @@ const mostAtOnce = async (
   return most
 }
 
+/** One message to Ann, sent by `send`. */
+const planOf = (send: () => Promise<unknown>) => async () => ({
+  messages: [{ recipient: 'ann', prepare: async () => ({ send }) }],
+})
+
 describe('a runner made by the outbox', () => {
   test('has the options of the outbox, but for those it is given', async () => {
     await expect(mostAtOnce(undefined, { deliveryConcurrency: 2 })).resolves.toBe(2)
@@ -1284,5 +1292,97 @@ describe('a runner made by the outbox', () => {
 
     expect(shared.logs).toHaveLength(1)
     expect(own.logs).toHaveLength(1)
+  })
+
+  test('keeps its delivery where the outbox does, from its definition', async () => {
+    const definition = { table: 'invoice_mail', subjectType: 'invoice' }
+    const store = createMemoryDeliveryStore()
+    const createDeliveryStore = vi.fn<(given: typeof definition) => typeof store>(() => store)
+
+    const service = new OutboxService({
+      registry: {},
+      adapter: createMemoryAdapter(),
+      createDeliveryStore,
+    })
+
+    await store.add({ id: 'd' })
+
+    const runner = service.createDeliveryRunner({ definition, sequentialMessages: true })
+
+    await expect(runner.run({ id: 'd', plan: sendToTwo })).resolves.toMatchObject({ sent: 2 })
+    expect(createDeliveryStore.mock.calls).toStrictEqual([[definition]])
+    expect(store.delivery('d')?.status).toBe('SENT')
+  })
+
+  test('is refused for a definition when the outbox cannot build its store', () => {
+    const { service } = outbox({})
+
+    expect(() => service.createDeliveryRunner({ definition: {} })).toThrow(
+      expect.objectContaining({ code: 'E_DELIVERY_STORE_NOT_CONFIGURED' }),
+    )
+  })
+
+  test('does what the outbox says of every delivery, unless it is told otherwise', async () => {
+    const definition = { subjectType: 'invoice' }
+    const shared = vi.fn<(event: DeliveryMessageSentEvent) => void>()
+    const own = vi.fn<(event: DeliveryMessageSentEvent) => void>()
+    const database = new MemoryDatabase()
+    const stores = new Map<unknown, ReturnType<typeof createMemoryDeliveryStore>>()
+
+    const service = new OutboxService({
+      registry: {},
+      adapter: createMemoryAdapter({ database }),
+      createDeliveryStore: (given: { subjectType: string }) => {
+        const store = createMemoryDeliveryStore({ database })
+
+        stores.set(given, store)
+
+        return store
+      },
+      delivery: {
+        mayHaveLeft: (error) => !(error instanceof RefusedError),
+        onMessageSent: shared,
+      },
+    })
+
+    const store = createMemoryDeliveryStore()
+
+    const sent = planOf(async () => 'receipt')
+    const defined = service.createDeliveryRunner({ definition, name: 'invoice' })
+
+    await stores.get(definition)?.add({ id: 'd' })
+    await store.add({ id: 'd' })
+    await defined.run({ id: 'd', plan: sent })
+    await service
+      .createDeliveryRunner({ store, name: 'letter', onMessageSent: undefined })
+      .run({ id: 'd', plan: sent })
+
+    const event = { deliveryId: 'd', recipientId: null, recipient: 'ann', receipt: 'receipt' }
+
+    expect(shared.mock.calls).toStrictEqual([
+      [{ ...event, name: 'invoice', definition }],
+      [{ ...event, name: 'letter' }],
+    ])
+
+    const refused = planOf(async () => {
+      throw new RefusedError()
+    })
+
+    await store.add({ id: 'refused' })
+    await store.add({ id: 'unsure' })
+    await service.createDeliveryRunner({ store }).run({ id: 'refused', plan: refused })
+    await service
+      .createDeliveryRunner({ store, mayHaveLeft: () => true, onMessageSent: own })
+      .run({ id: 'unsure', plan: refused })
+
+    // The outbox knows this error to come before anything leaves. The second runner does not.
+    expect(store.delivery('refused')?.lastError).not.toBe(DELIVERY_UNCERTAIN)
+    expect(store.delivery('unsure')?.lastError).toBe(DELIVERY_UNCERTAIN)
+
+    await store.add({ id: 'own' })
+    await service.createDeliveryRunner({ store, onMessageSent: own }).run({ id: 'own', plan: sent })
+
+    expect(own).toHaveBeenCalledOnce()
+    expect(shared).toHaveBeenCalledTimes(2)
   })
 })

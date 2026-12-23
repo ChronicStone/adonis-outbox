@@ -9,17 +9,23 @@ import {
   TASK_STATES,
 } from './constants.js'
 import { DeliveryRunner } from './delivery_runner.js'
-import type { DeliveryRunnerConfig } from './delivery_runner.js'
+import type { DefinedDeliveryRunnerConfig, DeliveryRunnerConfig } from './delivery_runner.js'
 import {
   isUniqueViolation,
+  OutboxError,
   OutboxTransactionRequiredError,
   TaskLiveDuplicateError,
   TaskNotFoundError,
   TaskStandingCancelError,
   TaskStateConflictError,
 } from './errors.js'
+import { fakeAdapter } from './fake_adapter.js'
 import type { JsonRecord } from './json.js'
 import { assertKnownKinds } from './known_kinds.js'
+import { createMemoryAdapter } from './memory_adapter.js'
+import type { MemoryAdapter, MemoryAdapterOptions } from './memory_adapter.js'
+import { overrideConfig } from './overrides.js'
+import type { OutboxOverrides } from './overrides.js'
 import { moreActiveProgress, taskProgress } from './progress.js'
 import { distinctTaskRecords, recordExtra, recordIdentity } from './record.js'
 import { validateRecordedPayload } from './schema.js'
@@ -31,6 +37,7 @@ import type {
   OutboxTaskAttempt,
   RecordedTask,
   TaskAttemptOutcome,
+  TaskExtraColumns,
   TaskKind,
   TaskProgress,
   TaskRecordInput,
@@ -52,29 +59,129 @@ export class OutboxService<
   TTx = unknown,
   TExtraInput extends object = Record<never, never>,
   TExtraFilters extends object = Record<never, never>,
+  TDelivery = any,
 > {
+  /** What this outbox was made from, for the ones `with` makes. */
+  private readonly source: OutboxConfig<any, any, any, any, any>
   private readonly registry: AnyTaskRegistry
-  private readonly adapter: OutboxAdapter<TTask, TTx, TExtraInput, TExtraFilters>
+  /** Another one than the adapter of `source` between `fake` and `restore`. */
+  private adapter: OutboxAdapter<TTask, TTx, TExtraInput, TExtraFilters>
   private readonly config: ReturnType<typeof resolveConfig<TTask, TTx>>
 
-  constructor(config: OutboxConfig<TRegistry, TTask, TTx, TExtraInput, TExtraFilters>) {
+  constructor(
+    config: OutboxConfig<TRegistry, TTask, TTx, TExtraInput, TExtraFilters, any, any, TDelivery>,
+  ) {
+    this.source = config
     this.registry = config.registry
     this.adapter = config.adapter
     this.config = resolveConfig<TTask, TTx>(config)
   }
 
   /**
-   * A delivery runner with the options and the telemetry of this outbox. An option given here wins,
-   * and a `telemetry` given here replaces the whole one of the outbox.
+   * Another outbox that shares everything with this one but what is given here, for a test or for a
+   * part of the application. This one does not change.
+   */
+  with<
+    TNextRegistry extends AnyTaskRegistry = TRegistry,
+    TNextTask extends OutboxTask = TTask,
+    TNextTx = TTx,
+    TNextInput extends object = TExtraInput,
+    TNextFilters extends object = TExtraFilters,
+  >(
+    overrides: OutboxOverrides<
+      TNextRegistry,
+      TNextTask,
+      TNextTx,
+      TNextInput,
+      TNextFilters,
+      TDelivery
+    >,
+  ): OutboxService<TNextRegistry, TNextTask, TNextTx, TNextInput, TNextFilters, TDelivery> {
+    return this.derive(overrideConfig({ ...this.source, adapter: this.adapter }, overrides))
+  }
+
+  /** Makes the outbox `with` returns. A subclass overrides it to return one of its own. */
+  // oxlint-disable-next-line eslint/class-methods-use-this -- a subclass uses it.
+  protected derive(
+    config: OutboxConfig<any, any, any, any, any>,
+  ): OutboxService<any, any, any, any, any> {
+    return new OutboxService(config)
+  }
+
+  /**
+   * Keeps the tasks in memory instead of the database until `restore`, for a test, and returns that
+   * memory to look at them. Called again, it starts from an empty one.
+   *
+   * The code under test may go on recording in transactions of its own database. Such a task is kept
+   * at once, even if the transaction is then rolled back. Only this object changes: a worker runs the
+   * tasks with `outboxWorker.with({ adapter: outbox.fake() })`.
+   */
+  fake(
+    options: MemoryAdapterOptions<TaskExtraColumns<TTask>, TExtraFilters> = {},
+  ): MemoryAdapter<TaskExtraColumns<TTask>, TExtraFilters> {
+    const memory = createMemoryAdapter(options)
+
+    this.adapter = fakeAdapter(memory, this.source.adapter)
+
+    return memory
+  }
+
+  /** Goes back to the database after `fake`. Does nothing without it. */
+  restore(): void {
+    this.adapter = this.source.adapter
+  }
+
+  /**
+   * A delivery runner with the options, the telemetry and the `delivery` defaults of this outbox.
+   * What is given here wins, and a `telemetry` given here replaces the whole one of the outbox.
+   *
+   * It takes the `store` of the delivery, or its `definition` to have it kept in the database of the
+   * outbox.
    */
   createDeliveryRunner<TDeliveryTx = TTx, TReceipt = unknown>(
     config: DeliveryRunnerConfig<TDeliveryTx, TReceipt>,
-  ): DeliveryRunner<TDeliveryTx, TReceipt> {
-    return new DeliveryRunner({
+  ): DeliveryRunner<TDeliveryTx, TReceipt>
+  createDeliveryRunner<TReceipt = unknown>(
+    config: DefinedDeliveryRunnerConfig<TDelivery, TTx, TReceipt>,
+  ): DeliveryRunner<TTx, TReceipt>
+  createDeliveryRunner(
+    config: DefinedDeliveryRunnerConfig | DeliveryRunnerConfig<any, any>,
+  ): DeliveryRunner<any, any> {
+    const { delivery } = this.source
+
+    const defaults = {
       ...config,
       options: resolveOutboxOptions(config.options, this.config.options),
       telemetry: config.telemetry ?? this.config.telemetry,
+      mayHaveLeft: config.mayHaveLeft ?? delivery?.mayHaveLeft?.bind(delivery),
+    }
+
+    const onMessageSent = config.onMessageSent ?? delivery?.onMessageSent?.bind(delivery)
+
+    if ('store' in config) {
+      return new DeliveryRunner({ ...defaults, store: config.store, onMessageSent })
+    }
+
+    const { definition } = config
+
+    return new DeliveryRunner({
+      ...defaults,
+      store: this.deliveryStore(definition),
+      onMessageSent: onMessageSent && ((event) => onMessageSent({ ...event, definition })),
     })
+  }
+
+  private deliveryStore(definition: TDelivery) {
+    const { createDeliveryStore } = this.source
+
+    if (!createDeliveryStore) {
+      throw new OutboxError(
+        'This outbox cannot keep a delivery from its `definition`. Give the runner a `store`, or the driver a `createDeliveryStore`.',
+        { code: 'E_DELIVERY_STORE_NOT_CONFIGURED' },
+      )
+    }
+
+    return createDeliveryStore(definition)
   }
 
   /**

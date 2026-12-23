@@ -19,6 +19,10 @@ export class AppOutboxService extends OutboxService<any, any, any, any, any> {
     this.#onRecorded = onRecorded
   }
 
+  protected override derive(config: EngineConfig<any, any, any, any, any>): AppOutboxService {
+    return new AppOutboxService(config, this.#onRecorded)
+  }
+
   override async record<TKind extends string>(
     input: TaskRecordInputFor<any, any, TKind>,
     options: { tx?: any; now?: Date } = {},

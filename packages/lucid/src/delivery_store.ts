@@ -69,14 +69,18 @@ export interface DeliveryRecipientTable {
   statuses?: Partial<Record<DeliveryRecipientStatus, string>>
 }
 
-export interface LucidDeliveryStoreOptions<TClient = LucidClient> {
-  /** The client given to `createLucidAdapter`, so a requeue resets the delivery with its task. */
-  db: TClient
+/** Where one kind of delivery keeps its state. */
+export interface LucidDeliveryDefinition {
   deliveries: DeliveryTable
   /** The table with a row for each person a delivery reaches, if there is one. */
   recipients?: DeliveryRecipientTable
   /** Defaults to `snake_case`. */
   columnNaming?: ColumnNaming
+}
+
+export interface LucidDeliveryStoreOptions<TClient = LucidClient> extends LucidDeliveryDefinition {
+  /** The client given to `createLucidAdapter`, so a requeue resets the delivery with its task. */
+  db: TClient
 }
 
 /** Maps the statuses of the engine to those of a table, and back. */

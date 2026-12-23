@@ -150,7 +150,7 @@ TypeScript refuses `db` in place of `tx`. If a cast lets it through, `recordIn`,
 
 `OutboxRecordInput<'invoice.send'>`, from `adonis-outbox`, is the type of what `record` takes for a kind, for a function of yours that builds one.
 
-The container also gives the outbox by its class, the same instance as `adonis-outbox/service`. In a test, `app.container.swap(OutboxService, ...)` changes what the container injects from then on. It does not change `adonis-outbox/service`, which is resolved once when the app boots, so inject the class in the code you want to test with a fake.
+The container also gives the outbox by its class, the same instance as `adonis-outbox/service`.
 
 ```ts
 import { inject } from '@adonisjs/core'
@@ -167,6 +167,27 @@ export default class TaskOperations {
 ```
 
 `OutboxWorker`, `OutboxFence`, `OutboxOverview` and `OutboxInbox` work the same way. A class written alone does not know your kinds: to record with it, write `OutboxService<RegisteredTasks, RegisteredTaskRow, RegisteredTx, RegisteredExtraInput>`, all from `adonis-outbox`.
+
+## Test what was recorded
+
+`outbox.fake()` keeps the tasks in memory until `outbox.restore()`, for the code that imports `adonis-outbox/service` and the code that injects `OutboxService` alike. That code may go on opening transactions on your own database.
+
+```ts
+import { outbox, outboxWorker } from 'adonis-outbox/service'
+
+const fake = outbox.fake()
+
+await createInvoice(draft, user)
+
+console.log(fake.tasks()) // [{ kind: 'invoice.send', state: 'QUEUED', ... }]
+
+// Runs them, without the task tables either.
+await outboxWorker.with({ adapter: fake }).processDue()
+
+outbox.restore()
+```
+
+`outbox.with({ ... })` and `outboxWorker.with({ ... })` give another one that shares everything but what you replace, such as the registry, the options or the telemetry.
 
 ## Handle a webhook once
 
@@ -268,7 +289,7 @@ Run as many as you like. A worker stops claiming on `SIGTERM`, finishes what it 
 6. **Reclaim**: when a worker dies, its lease runs out and another worker puts the task back in the queue. That counts as a retry.
 7. **End**: `DONE`, `SKIPPED`, `FAILED` or `CANCELLED`. A failed task stays visible until an operator requeues or ignores it, or a newer task for the same work replaces it.
 
-A handler can run more than once, for example when a worker dies after its work and before its settlement. Make external writes idempotent, or send them through [`DeliveryRunner`](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/delivery-runner.md). It sends one message for each delivery, or one for each row of a recipient table. With `sequentialMessages: true`, it sends several in turn for a row that keeps track of them itself.
+A handler can run more than once, for example when a worker dies after its work and before its settlement. Make external writes idempotent, or send them through [`DeliveryRunner`](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/delivery-runner.md). `outbox.createDeliveryRunner({ definition })` keeps its state in a table of yours, in the database of the outbox. It sends one message for each delivery, or one for each row of a recipient table. With `sequentialMessages: true`, it sends several in turn for a row that keeps track of them itself.
 
 ## Features
 
@@ -282,7 +303,7 @@ A handler can run more than once, for example when a worker dies after its work 
 - [An inbox](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/inbox.md) that handles each webhook or broker message once
 - Hooks in the settling transaction and after commit, and AdonisJS events
 - [OpenTelemetry spans, diagnostics channels and backlog gauges](https://github.com/ChronicStone/adonis-outbox/blob/main/docs/observability.md)
-- An in-memory driver for tests
+- `outbox.fake()` and an in-memory driver for tests
 
 ## Entry points
 

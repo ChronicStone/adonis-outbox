@@ -37,7 +37,7 @@ interface ResolvedOutbox {
  */
 export default class OutboxProvider {
   #resolved: Promise<ResolvedOutbox> | null = null
-  #worker: AppOutboxWorker | null = null
+  readonly #running = new Set<AppOutboxWorker>()
 
   constructor(protected app: ApplicationService) {}
 
@@ -66,12 +66,10 @@ export default class OutboxProvider {
         this.#resolve(),
       ])
 
-      this.#worker = new Worker({
-        ...engine,
-        getListenUrl: isUrl(listenUrl) ? () => listenUrl : listenUrl,
-      })
-
-      return this.#worker
+      return new Worker(
+        { ...engine, getListenUrl: isUrl(listenUrl) ? () => listenUrl : listenUrl },
+        this.#running,
+      )
     })
 
     this.#singleton(OutboxFence, async () => {
@@ -99,11 +97,9 @@ export default class OutboxProvider {
     this.app.container.alias('outbox.inbox', OutboxInbox)
   }
 
-  /** Stops the worker this process runs. An application that only records has none. */
+  /** Stops the workers this process runs. An application that only records has none. */
   async shutdown(): Promise<void> {
-    if (this.#worker?.started) {
-      await this.#worker.stop()
-    }
+    await Promise.all([...this.#running].map((worker) => worker.stop()))
   }
 
   /**
@@ -159,11 +155,17 @@ export default class OutboxProvider {
     }
 
     if (this.#isWarmingUp()) {
-      const { createMemoryAdapter, createMemoryInboxStore } = await import('@adonis-outbox/core')
+      const { createMemoryAdapter, createMemoryDeliveryStore, createMemoryInboxStore } =
+        await import('@adonis-outbox/core')
+
       const adapter = createMemoryAdapter()
 
       return {
-        engine: { ...shared, adapter },
+        engine: {
+          ...shared,
+          adapter,
+          createDeliveryStore: () => createMemoryDeliveryStore({ database: adapter.database }),
+        },
         inboxStore: createMemoryInboxStore(adapter.database),
         listenUrl: undefined,
       }
@@ -180,12 +182,13 @@ export default class OutboxProvider {
       )
     }
 
-    const [emitter, logger, switchProvider, hooks, telemetry] = await Promise.all([
+    const [emitter, logger, switchProvider, hooks, telemetry, delivery] = await Promise.all([
       this.app.container.make('emitter'),
       this.app.container.make('logger'),
       fromApp(this.app, config.switches),
       fromApp(this.app, config.hooks),
       fromApp(this.app, config.telemetry),
+      fromApp(this.app, config.delivery),
     ])
 
     return {
@@ -195,6 +198,8 @@ export default class OutboxProvider {
         switchProvider,
         telemetry: telemetry ?? logTo(logger),
         hooks: withEvents(hooks ?? {}, emitter),
+        createDeliveryStore: driver.createDeliveryStore?.bind(driver),
+        delivery,
       },
       inboxStore: driver.inboxStore ?? noInboxStore,
       listenUrl: driver.listenUrl,

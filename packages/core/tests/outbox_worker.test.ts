@@ -28,6 +28,7 @@ import {
   DAY_MS,
   deferred,
   HOUR_MS,
+  loggingTelemetry,
   MINUTE_MS,
   outbox,
   recordingTelemetry,
@@ -328,8 +329,23 @@ describe('running a task', () => {
     expect(setup.adapter.attempts()).toMatchObject([{ result }])
   })
 
-  test('logs an error the handler did not expect', async () => {
-    const { telemetry, logs } = recordingTelemetry()
+  test('tells an error the handler did not expect in the event of the run, once', async () => {
+    const { telemetry, errors, events, logs } = recordingTelemetry()
+
+    const setup = outbox(mail(throwBroken), { telemetry })
+
+    await setup.service.record({ ...base, kind: 'mail', key: '1' })
+    await setup.worker.processDue()
+
+    expect(errors).toStrictEqual(['broken'])
+    expect(events).toMatchObject([
+      { operation: 'tasks.run', error: 'broken', task: { kind: 'mail', key: '1' } },
+    ])
+    expect(logs).toStrictEqual([])
+  })
+
+  test('logs an error the handler did not expect when there are no events', async () => {
+    const { telemetry, logs } = loggingTelemetry()
 
     const setup = outbox(mail(throwBroken), { telemetry })
 
@@ -1139,15 +1155,22 @@ describe('hooks', () => {
   })
 
   test('undo the settlement when they fail in the transaction', async () => {
-    const { telemetry, events } = recordingTelemetry()
+    const { telemetry, errors, events, logs } = recordingTelemetry()
+    const failedSpans: unknown[] = []
 
     const setup = outbox(registry, {
-      telemetry,
-      hooks: {
-        onSettledInTx: async () => {
-          throw new Error('broken')
+      telemetry: {
+        ...telemetry,
+        async runInSpan(_span, run) {
+          try {
+            return await run()
+          } catch (error) {
+            failedSpans.push(error)
+            throw error
+          }
         },
       },
+      hooks: { onSettledInTx: throwBroken },
     })
 
     await setup.service.record({ ...base, kind: 'mail', key: '1' })
@@ -1156,7 +1179,26 @@ describe('hooks', () => {
     // The lease takes the task back later.
     expect(setup.only()).toMatchObject({ state: 'RUNNING', claimToken: expect.any(String) })
     expect(setup.adapter.attempts()).toStrictEqual([])
-    expect(events[0]).toMatchObject({ outcome: 'failed', settle: 'failed' })
+    expect(events).toMatchObject([{ outcome: 'failed', settle: 'failed', error: 'broken' }])
+    expect(errors).toStrictEqual(['broken'])
+    expect(logs).toStrictEqual([])
+    expect(failedSpans).toStrictEqual([new Error('broken')])
+  })
+
+  test('are logged once when they fail in the transaction and there are no events', async () => {
+    const { telemetry, logs } = loggingTelemetry()
+    const setup = outbox(registry, { telemetry, hooks: { onSettledInTx: throwBroken } })
+
+    await setup.service.record({ ...base, kind: 'mail', key: '1' })
+    await setup.worker.processDue()
+
+    expect(logs).toMatchObject([
+      {
+        level: 'error',
+        message: 'A run of mail could not be settled.',
+        error: { message: 'broken' },
+      },
+    ])
   })
 
   test('are only logged when they fail after commit', async () => {
@@ -1419,8 +1461,8 @@ describe('the polling loop', () => {
     expect(setup.adapter.workers()).toStrictEqual([])
   })
 
-  test('runs due tasks whatever part of its upkeep fails, and says which', async () => {
-    const { telemetry, logs } = recordingTelemetry()
+  test('runs due tasks whatever part of its upkeep fails, and tells it once', async () => {
+    const { telemetry, errors, events, logs } = recordingTelemetry()
     const adapter = createMemoryAdapter()
 
     adapter.saveWorker = throwBroken
@@ -1452,16 +1494,80 @@ describe('the polling loop', () => {
     started(setup.worker)
     await until(() => setup.adapter.tasks().some((task) => task.id === id && task.state === 'DONE'))
 
-    expect(logs.map((log) => log.fields?.step)).toStrictEqual([
-      'presence',
-      'clocks',
-      'reclaim',
-      'backlog',
+    expect(events.filter((event) => event.operation === 'tasks.poll')).toStrictEqual([
+      {
+        operation: 'tasks.poll',
+        workerId: setup.worker.workerId,
+        step: 'presence',
+        outcome: 'failed',
+        error: 'broken',
+      },
     ])
+    expect(errors).toStrictEqual(['broken'])
+    expect(logs).toStrictEqual([])
   })
 
-  test('logs an outage once, then its end', async () => {
-    const { telemetry, logs } = recordingTelemetry()
+  test('recovers only when every part of its upkeep that failed works again', async () => {
+    const { telemetry, events } = recordingTelemetry()
+    const adapter = createMemoryAdapter()
+    const { claimTask, saveWorker } = adapter
+    const down = { presence: true, tasks: true }
+    const failures = { presence: 0, tasks: 0 }
+
+    adapter.saveWorker = async (input) => {
+      if (down.presence) {
+        failures.presence += 1
+        throw new Error('no presence')
+      }
+
+      return saveWorker(input)
+    }
+
+    adapter.claimTask = async (input) => {
+      if (down.tasks) {
+        failures.tasks += 1
+        throw new Error('no claim')
+      }
+
+      return claimTask(input)
+    }
+
+    const setup = outbox(
+      mail(async () => taskDone()),
+      { adapter, telemetry, options: { ...FAST, heartbeatMs: 1 } },
+    )
+
+    const outcomes = () =>
+      events
+        .filter((event) => event.operation === 'tasks.poll')
+        .map(({ outcome, step }) => [outcome, step])
+
+    started(setup.worker)
+    await until(() => failures.presence > 1 && failures.tasks > 1)
+
+    down.tasks = false
+    await setup.service.record({ ...base, kind: 'mail', key: '1' })
+    await until(() => setup.only().state === 'DONE')
+
+    expect(outcomes()).toStrictEqual([['failed', 'presence']])
+
+    down.presence = false
+    await until(() => outcomes().length > 1)
+
+    expect(outcomes()).toStrictEqual([
+      ['failed', 'presence'],
+      ['recovered', undefined],
+    ])
+
+    // Another outage is another report.
+    down.tasks = true
+    await until(() => outcomes().length > 2)
+
+    expect(outcomes()[2]).toStrictEqual(['failed', 'tasks'])
+  })
+
+  test('logs an outage once, then its end, when there are no events', async () => {
+    const { telemetry, logs } = loggingTelemetry()
     const adapter = createMemoryAdapter()
     const { claimTask } = adapter
     let failures = 0
@@ -1485,12 +1591,14 @@ describe('the polling loop', () => {
 
     expect(logs).toMatchObject([
       { level: 'error', error: { message: 'no database' }, fields: { step: 'tasks' } },
-      { level: 'info', message: 'The tasks step of the worker works again.' },
+      { level: 'info', message: 'Every step of the worker works again.' },
     ])
+    // It names an event. In a log entry it would replace what the application calls its own.
+    expect(logs.every((log) => !('operation' in (log.fields ?? {})))).toBeTruthy()
   })
 
   test('reports an outage once, then its end, and keeps running tasks', async () => {
-    const { telemetry, events } = recordingTelemetry()
+    const { telemetry, events, logs } = recordingTelemetry()
     const adapter = createMemoryAdapter()
     const { claimTask } = adapter
     let down = true
@@ -1526,6 +1634,7 @@ describe('the polling loop', () => {
     await until(() => polls().length === 2)
 
     expect(polls()[1]).toStrictEqual({ outcome: 'recovered', error: undefined })
+    expect(logs).toStrictEqual([])
   })
 })
 

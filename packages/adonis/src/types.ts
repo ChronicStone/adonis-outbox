@@ -2,6 +2,8 @@ import type {
   AnyOutboxTaskFor,
   AnyTaskRegistry,
   CancelledContext,
+  DeliveryDefaults,
+  DeliveryStore,
   ExhaustedContext,
   InboxStore,
   LaneDeferral,
@@ -39,16 +41,27 @@ export interface OutboxDriver<
   TTx = unknown,
   TExtraInput extends object = Record<never, never>,
   TExtraFilters extends object = Record<never, never>,
+  TDelivery = any,
 > {
   adapter: OutboxAdapter<TTask, TTx, TExtraInput, TExtraFilters>
   /** Where `OutboxInbox` keeps the messages it processed. Without it, only the inbox is refused. */
   inboxStore?: InboxStore<TTx>
+  /**
+   * Keeps the state of a delivery in the same database, from its definition. Without it,
+   * `createDeliveryRunner` needs a `store`.
+   */
+  createDeliveryStore?: (definition: TDelivery) => DeliveryStore<TTx>
   /**
    * Postgres URL a worker listens on, so it claims a task as soon as it is recorded. It needs a
    * direct connection, not a transaction-mode pooler. Without it, workers only poll. A function is
    * asked again at each reconnection.
    */
   listenUrl?: OutboxListenUrl
+}
+
+/** Stands for the definition of a delivery where the driver has no `createDeliveryStore`. */
+export interface NoDeliveryDefinition {
+  readonly 'This driver keeps no deliveries: give the runner a `store`.': never
 }
 
 export type OutboxListenUrl = string | NonNullable<OutboxWorkerConfig['getListenUrl']>
@@ -59,7 +72,8 @@ export type OutboxDriverProvider<
   TTx = unknown,
   TExtraInput extends object = Record<never, never>,
   TExtraFilters extends object = Record<never, never>,
-> = ConfigProvider<OutboxDriver<TTask, TTx, TExtraInput, TExtraFilters>>
+  TDelivery = any,
+> = ConfigProvider<OutboxDriver<TTask, TTx, TExtraInput, TExtraFilters, TDelivery>>
 
 /** A value, or a function that builds it from the booted application. */
 export type FromApp<TValue> = TValue | ((app: ApplicationService) => TValue | Promise<TValue>)
@@ -82,12 +96,14 @@ export interface OutboxConfigTypes<
   TTx,
   TExtraInput extends object,
   TExtraFilters extends object,
+  TDelivery = any,
 > {
   tasks: TRegistry
   task: TTask
   tx: TTx
   extraInput: TExtraInput
   extraFilters: TExtraFilters
+  delivery: TDelivery
 }
 
 /** What `config/outbox.ts` exports. Build it with `defineConfig`, which infers every parameter. */
@@ -99,8 +115,9 @@ export interface OutboxConfig<
   TExtraFilters extends object = Record<never, never>,
   TSettledTxResult = any,
   TReclaimedTxResult = any,
+  TDelivery = any,
 > {
-  driver: OutboxDriverProvider<TTask, TTx, TExtraInput, TExtraFilters>
+  driver: OutboxDriverProvider<TTask, TTx, TExtraInput, TExtraFilters, TDelivery>
   /** Every task kind of the application, from `defineTasks`. */
   tasks: TRegistry
   /** Says which switches are on. Left out, they all are. */
@@ -116,9 +133,18 @@ export interface OutboxConfig<
   /** Left out, what the engine recovers from by itself goes to the application's logger. */
   telemetry?: FromApp<Partial<OutboxTelemetry<TTask>>>
   options?: Partial<OutboxOptions>
+  /** What every runner of `outbox.createDeliveryRunner` does, unless it is given its own. */
+  delivery?: FromApp<DeliveryDefaults<TDelivery>>
   lanes?: Record<string, OutboxLane<TaskKind<TRegistry>>>
   /** Never set: it only carries the types to `InferOutboxConfig`. */
-  readonly '~types'?: OutboxConfigTypes<TRegistry, TTask, TTx, TExtraInput, TExtraFilters>
+  readonly '~types'?: OutboxConfigTypes<
+    TRegistry,
+    TTask,
+    TTx,
+    TExtraInput,
+    TExtraFilters,
+    TDelivery
+  >
 }
 
 // ---------------------------------------------------------------------------
@@ -151,12 +177,16 @@ export type RegisteredExtraFilters = OutboxRegistry extends {
   ? T
   : Record<never, never>
 
+/** What `outbox.createDeliveryRunner` takes as the `definition` of a delivery. */
+export type RegisteredDeliveryDefinition = OutboxRegistry extends { delivery: infer T } ? T : any
+
 export type RegisteredOutboxService = OutboxService<
   RegisteredTasks,
   RegisteredTaskRow,
   RegisteredTx,
   RegisteredExtraInput,
-  RegisteredExtraFilters
+  RegisteredExtraFilters,
+  RegisteredDeliveryDefinition
 >
 
 export type RegisteredOutboxWorker = OutboxWorker<

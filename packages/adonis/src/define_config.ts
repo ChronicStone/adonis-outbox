@@ -1,6 +1,7 @@
 import type {
   AnyOutboxTaskFor,
   AnyTaskRegistry,
+  DeliveryDefaults,
   OutboxLifecycleHooks,
   OutboxOptions,
   OutboxTask,
@@ -9,7 +10,13 @@ import type {
   TaskExtraColumns,
   TaskKind,
 } from '@adonis-outbox/core'
-import type { FromApp, OutboxConfig, OutboxDriverProvider, OutboxLane } from './types.js'
+import type {
+  FromApp,
+  NoDeliveryDefinition,
+  OutboxConfig,
+  OutboxDriverProvider,
+  OutboxLane,
+} from './types.js'
 
 /**
  * Defines the outbox of an application, in `config/outbox.ts`. The tasks and the driver give every
@@ -23,8 +30,9 @@ export const defineConfig = <
   TExtraFilters extends object,
   TSettledTxResult = undefined,
   TReclaimedTxResult = undefined,
+  TDelivery = NoDeliveryDefinition,
 >(config: {
-  driver: OutboxDriverProvider<TTask, TTx, TExtraInput, TExtraFilters>
+  driver: OutboxDriverProvider<TTask, TTx, TExtraInput, TExtraFilters, TDelivery>
   tasks: TRegistry
   switches?: FromApp<SwitchProvider>
   hooks?: FromApp<
@@ -37,5 +45,6 @@ export const defineConfig = <
   >
   telemetry?: FromApp<Partial<OutboxTelemetry<NoInfer<TTask>>>>
   options?: Partial<OutboxOptions>
+  delivery?: FromApp<DeliveryDefaults<NoInfer<TDelivery>>>
   lanes?: Record<string, OutboxLane<TaskKind<NoInfer<TRegistry>>>>
-}): OutboxConfig<TRegistry, TTask, TTx, TExtraInput, TExtraFilters> => config
+}): OutboxConfig<TRegistry, TTask, TTx, TExtraInput, TExtraFilters, any, any, TDelivery> => config

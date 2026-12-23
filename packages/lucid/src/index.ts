@@ -17,6 +17,7 @@ export { createLucidDeliveryStore } from './delivery_store.js'
 export type {
   DeliveryRecipientTable,
   DeliveryTable,
+  LucidDeliveryDefinition,
   LucidDeliveryStoreOptions,
 } from './delivery_store.js'
 
