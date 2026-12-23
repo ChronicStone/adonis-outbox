@@ -8,6 +8,8 @@ const props = defineProps<{
   faint?: boolean
   /** Bends once between its two points, leaving and arriving along this axis. */
   curve?: 'x' | 'y'
+  /** How wide its corners turn. */
+  bend?: number
   /** How it ends. An arrow, unless told otherwise. */
   tip?: 'dot' | 'none'
 }>()
@@ -62,7 +64,8 @@ const line = computed(() => {
         return `L${point.join(' ')}`
       }
 
-      const [enter, leave] = [toward(point, before, BEND), toward(point, after, BEND)]
+      const bend = props.bend ?? BEND
+      const [enter, leave] = [toward(point, before, bend), toward(point, after, bend)]
 
       return `L${enter.join(' ')}Q${point.join(' ')} ${leave.join(' ')}`
     })
