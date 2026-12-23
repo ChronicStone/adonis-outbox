@@ -29,12 +29,24 @@ export interface DrizzleTableLike<TRow extends object = object> {
   readonly $inferInsert: object
 }
 
+/** What an operator last said of a switch, as the table holds it. */
+interface SwitchRow {
+  key: string
+  enabled: boolean | null
+  until: Date | null
+  reason: string
+  actorId: string | null
+  updatedAt: Date
+  revision: string
+}
+
 /** Any schema `createOutboxSchema` returned, by its rows. */
 export interface OutboxSchemaLike {
   readonly tasks: DrizzleTableLike<OutboxTaskColumns>
   readonly taskAttempts: DrizzleTableLike
   readonly taskWorkers: DrizzleTableLike
   readonly inbox?: DrizzleTableLike<InboxMessage & { processedAt: Date }>
+  readonly switches?: DrizzleTableLike<SwitchRow>
   readonly actorColumn: string
 }
 

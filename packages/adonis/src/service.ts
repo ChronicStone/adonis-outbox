@@ -4,6 +4,7 @@ import type {
   RegisteredOutboxInbox,
   RegisteredOutboxOverview,
   RegisteredOutboxService,
+  RegisteredOutboxSwitches,
   RegisteredOutboxWorker,
 } from './types.js'
 
@@ -23,12 +24,24 @@ let outboxOverview: RegisteredOutboxOverview
 /** Processes each message received from outside once. */
 let outboxInbox: RegisteredOutboxInbox
 
+/** Reads the switches, and changes them when they are `writable`. */
+let outboxSwitches: RegisteredOutboxSwitches
+
 await app.booted(async () => {
   outbox = await app.container.make('outbox')
   outboxWorker = await app.container.make('outbox.worker')
   outboxFence = await app.container.make('outbox.fence')
   outboxOverview = await app.container.make('outbox.overview')
   outboxInbox = await app.container.make('outbox.inbox')
+  outboxSwitches = await app.container.make('outbox.switches')
 })
 
-export { outbox as default, outbox, outboxFence, outboxInbox, outboxOverview, outboxWorker }
+export {
+  outbox as default,
+  outbox,
+  outboxFence,
+  outboxInbox,
+  outboxOverview,
+  outboxSwitches,
+  outboxWorker,
+}

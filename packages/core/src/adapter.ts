@@ -119,8 +119,8 @@ export interface OutboxAdapter<
    */
   isTransaction?: (tx: TTx) => boolean
 
-  /** `select pg_notify(channel, '')`. */
-  notify: (channel: string, tx?: TTx) => Promise<void>
+  /** `select pg_notify(channel, payload)`, with an empty payload when none is given. */
+  notify: (channel: string, tx?: TTx, payload?: string) => Promise<void>
 
   // Recording
 

@@ -7,7 +7,9 @@ import {
   OutboxInbox,
   OutboxOverview,
   OutboxService,
+  OutboxSwitches,
   OutboxWorker,
+  SWITCHES_NOTIFY_PAYLOAD,
   taskDone,
   taskFail,
 } from '@adonis-outbox/core'
@@ -16,15 +18,17 @@ import type { EventsList } from '@adonisjs/core/types'
 import { describe, expect, expectTypeOf, test, vi } from 'vite-plus/test'
 import { drivers } from '../src/drivers.js'
 import OutboxProvider from '../src/provider.js'
+import { defineSwitches } from '../src/switches.js'
 import Mailer from './fixtures/app/mailer.js'
 import Operations from './fixtures/app/operations.js'
+import { switches } from './fixtures/app/switches.js'
 import type { ExtraColumns } from './fixtures/app/tasks.js'
 import { createApp, until } from './support.js'
 
 const mail = { kind: 'mail.send', createdBy: 'test', payload: { to: 'ada@example.com' } } as const
 
 const failingTasks = {
-  'job.fail': { internal: true, handler: async () => taskFail({ code: 'NOPE' }) },
+  'job.fail': { handler: async () => taskFail({ code: 'NOPE' }) },
 } as const
 
 const memoryDriver = () => {
@@ -110,12 +114,14 @@ describe('container bindings', () => {
     await expect(app.container.make('outbox.fence')).resolves.toBe(operations.fence)
     await expect(app.container.make('outbox.overview')).resolves.toBe(operations.overview)
     await expect(app.container.make('outbox.inbox')).resolves.toBe(operations.inbox)
+    await expect(app.container.make('outbox.switches')).resolves.toBe(operations.switches)
 
     expect(operations.outbox).toBeInstanceOf(OutboxService)
     expect(operations.worker).toBeInstanceOf(OutboxWorker)
     expect(operations.fence).toBeInstanceOf(OutboxFence)
     expect(operations.overview).toBeInstanceOf(OutboxOverview)
     expect(operations.inbox).toBeInstanceOf(OutboxInbox)
+    expect(operations.switches).toBeInstanceOf(OutboxSwitches)
 
     await operations.outbox.record({ ...mail, key: 'a' })
 
@@ -234,7 +240,7 @@ describe('the inbox', () => {
 })
 
 describe('configuration', () => {
-  test('switches, hooks and telemetry may be built from the application', async () => {
+  test('a store of the switches, hooks and telemetry may be built from the application', async () => {
     const { driver } = memoryDriver()
     const onSettled = vi.fn<() => void>()
     const reportBacklog = vi.fn<() => void>()
@@ -242,11 +248,11 @@ describe('configuration', () => {
     const app = await createApp({
       outbox: {
         driver,
-        switches: async (service) => {
+        switches: switches.custom(async (service) => {
           expect(service.isBooted).toBeTruthy()
 
-          return { enabledKeys: async () => new Set<string>() }
-        },
+          return { read: async (keys) => new Map(keys.map((key) => [key, false])) }
+        }),
         hooks: () => ({ onSettled }),
         telemetry: () => ({ reportBacklog, getCorrelationId: () => 'trace-1' }),
       },
@@ -445,8 +451,147 @@ describe('events', () => {
   })
 })
 
+describe('the switches of the application', () => {
+  const change = { reason: 'outage', actorId: 'ada' }
+
+  test('the ones injected hold the tasks of the worker, and are counted by the overview', async () => {
+    const { driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver, switches: switches.memory() } })
+    const { outbox, overview, worker } = await app.container.make(Operations)
+    const own = await app.container.make('outbox.switches')
+
+    await own.disable('mailer', change)
+    await outbox.record({ ...mail, key: 'a' })
+
+    await expect(worker.processDue()).resolves.toBe(0)
+
+    const report = await overview.overview()
+
+    expect(report.switches).toMatchObject([
+      { key: 'mailer', state: 'disabled', held: 1, kinds: ['mail.send'], reason: 'outage' },
+      { key: 'crm', state: 'disabled', held: 0, kinds: [] },
+    ])
+
+    await own.enable('mailer', change)
+
+    await expect(worker.processDue()).resolves.toBe(1)
+  })
+
+  test('faking them holds the tasks of the worker too', async () => {
+    const { driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver, switches: switches.static() } })
+    const outbox = await app.container.make('outbox')
+    const worker = await app.container.make('outbox.worker')
+    const own = await app.container.make('outbox.switches')
+
+    await outbox.record({ ...mail, key: 'a' })
+    own.fake({ mailer: false })
+
+    await expect(worker.processDue()).resolves.toBe(0)
+
+    own.restore()
+
+    await expect(worker.processDue()).resolves.toBe(1)
+  })
+
+  test('a change notifies the workers, runs the hook, then emits one event', async () => {
+    const { adapter, driver } = memoryDriver()
+    const notify = vi.spyOn(adapter, 'notify')
+    const calls: string[] = []
+
+    class Hooks {
+      readonly #calls = calls
+
+      onSwitchChanged({ key }: { key: string }) {
+        this.#calls.push(`hook ${key}`)
+      }
+    }
+
+    const app = await createApp({
+      outbox: {
+        driver,
+        switches: switches.memory(),
+        hooks: new Hooks(),
+        options: { notifyChannel: 'channel' },
+      },
+    })
+
+    const emitter = await app.container.make('emitter')
+    const own = await app.container.make('outbox.switches')
+    const changed: EventsList['outbox:switch:changed'][] = []
+
+    emitter.on('outbox:switch:changed', (event) => {
+      calls.push('event')
+      changed.push(event)
+    })
+
+    await own.disable('mailer', change)
+
+    expect(notify).toHaveBeenCalledExactlyOnceWith('channel', undefined, SWITCHES_NOTIFY_PAYLOAD)
+    expect(calls).toStrictEqual(['hook mailer', 'event'])
+    expect(changed).toMatchObject([
+      { key: 'mailer', action: 'disable', status: { state: 'disabled', ...change } },
+    ])
+  })
+
+  test('a hook or a listener that throws is logged, and does not undo the change', async () => {
+    const { driver } = memoryDriver()
+    const log = vi.fn<(entry: { message: string }) => void>()
+
+    const app = await createApp({
+      outbox: {
+        driver,
+        switches: switches.memory(),
+        telemetry: { log },
+        hooks: {
+          onSwitchChanged: () => {
+            throw new Error('hook failed')
+          },
+        },
+      },
+    })
+
+    const emitter = await app.container.make('emitter')
+    const own = await app.container.make('outbox.switches')
+    const events = emitter.fake(['outbox:switch:changed'])
+
+    await expect(own.disable('mailer', change)).resolves.toMatchObject({ state: 'disabled' })
+
+    expect(events.find('outbox:switch:changed')?.data.key).toBe('mailer')
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: 'The onSwitchChanged hook failed.' }),
+    )
+  })
+
+  test('without any, the outbox runs and there is none to list or change', async () => {
+    const { driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver, tasks: failingTasks, switches: undefined } })
+    const own = await app.container.make(OutboxSwitches)
+
+    await expect(app.container.make('outbox')).resolves.toBeInstanceOf(OutboxService)
+    await expect(own.list()).resolves.toStrictEqual([])
+    await expect(own.get('anything')).rejects.toMatchObject({ code: 'E_SWITCH_UNKNOWN' })
+    await expect(own.disable('anything', change)).rejects.toMatchObject({
+      code: 'E_SWITCH_UNKNOWN',
+    })
+
+    expect(own.writable).toBeFalsy()
+  })
+
+  test.each([
+    ['none', undefined, 'E_SWITCHES_NOT_CONFIGURED'],
+    ['others', defineSwitches({ crm: {} }).memory(), 'E_SWITCH_UNKNOWN'],
+  ])('a task that names a switch is refused with %s', async (_, given, code) => {
+    const { driver } = memoryDriver()
+    const app = await createApp({ outbox: { driver, switches: given } })
+
+    await expect(app.container.make('outbox')).rejects.toMatchObject({ code })
+    await expect(app.container.make('outbox.worker')).rejects.toMatchObject({ code })
+  })
+})
+
 describe('a scoped outbox', () => {
-  const letters = defineTasks()({ letter: { internal: true, handler: async () => taskDone() } })
+  const letters = defineTasks()({ letter: { handler: async () => taskDone() } })
 
   test('emits the same events, runs the same hooks and injects its handlers', async () => {
     const { adapter, driver } = memoryDriver()
@@ -500,19 +645,21 @@ describe('a scoped outbox', () => {
 describe('warmup', () => {
   test('never asks the driver, and records in memory', async () => {
     const resolver = vi.fn<() => Promise<{ adapter: OutboxAdapter; listenUrl: string }>>()
-    const switches = vi.fn<() => any>()
+    const fromApp = vi.fn<() => any>()
+    const resolve = vi.fn<() => any>()
     const delivery = vi.fn<() => any>()
     let state: string | undefined
     let received: unknown
+    let listed: unknown
 
     const app = await createApp({
       warmup: true,
       outbox: {
         driver: drivers.custom(resolver),
         delivery,
-        switches,
-        hooks: switches,
-        telemetry: switches,
+        switches: { ...switches.database(), resolve },
+        hooks: fromApp,
+        telemetry: fromApp,
       },
       preload: async (service) => {
         const outbox: OutboxService<any, any, any, any, any> =
@@ -530,6 +677,10 @@ describe('warmup', () => {
           messageId: 'evt_1',
           run: () => 'handled',
         })
+
+        const ownSwitches = await service.container.make('outbox.switches')
+
+        listed = await ownSwitches.list()
       },
     })
 
@@ -540,7 +691,12 @@ describe('warmup', () => {
     expect(state).toBe('QUEUED')
     expect(received).toStrictEqual({ duplicate: false, value: 'handled' })
     expect(resolver).not.toHaveBeenCalled()
-    expect(switches).not.toHaveBeenCalled()
+    expect(fromApp).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled()
+    expect(listed).toMatchObject([
+      { key: 'mailer', state: 'enabled', source: 'memory', kinds: ['mail.send'] },
+      { key: 'crm', state: 'disabled', source: 'memory', kinds: [] },
+    ])
     expect(delivery).not.toHaveBeenCalled()
   })
 })
@@ -624,6 +780,7 @@ test('the provider only needs the container to register', () => {
     OutboxFence,
     OutboxOverview,
     OutboxInbox,
+    OutboxSwitches,
   ])
   expect(alias.mock.calls).toStrictEqual([
     ['outbox', OutboxService],
@@ -631,5 +788,6 @@ test('the provider only needs the container to register', () => {
     ['outbox.fence', OutboxFence],
     ['outbox.overview', OutboxOverview],
     ['outbox.inbox', OutboxInbox],
+    ['outbox.switches', OutboxSwitches],
   ])
 })

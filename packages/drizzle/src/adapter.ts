@@ -536,8 +536,8 @@ export const createDrizzleAdapter: CreateDrizzleAdapter = (
     // The base class of the transactions of every Postgres driver, savepoints included.
     isTransaction: (tx) => is(tx, PgAsyncTransaction),
 
-    async notify(channel, tx = db) {
-      await tx.execute(sql`select pg_notify(${channel}, '')`)
+    async notify(channel, tx = db, payload = '') {
+      await tx.execute(sql`select pg_notify(${channel}, ${payload})`)
     },
 
     ...createRecords(options),

@@ -8,7 +8,7 @@ const { close, db, open, schemaName } = testDatabase()
 const lucid = new FakeLucidDatabase(db)
 
 const registry = defineTasks()({
-  mail: { internal: true, handler: async () => taskDone() },
+  mail: { handler: async () => taskDone() },
 })
 
 const record = (key: string) => ({ kind: 'mail' as const, key, createdBy: 'test' })

@@ -5,7 +5,7 @@ import type { TaskHandlerLoader } from '@adonis-outbox/core'
  * Loads a handler class typed with `TaskHandlerOf` or `OutboxTaskOf`:
  *
  * ```ts
- * 'mail.send': { internal: true, payload: mail, handler: lazyHandler(() => import('#tasks/send_mail')) }
+ * 'mail.send': { payload: mail, handler: lazyHandler(() => import('#tasks/send_mail')) }
  * ```
  *
  * Those types read the task registry, and the registry reads the type of its handlers, which

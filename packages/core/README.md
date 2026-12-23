@@ -22,7 +22,6 @@ import {
 
 const registry = defineTasks()({
   'invoice.send': {
-    internal: true,
     payload: unchecked<{ invoiceId: string }>(),
     handler: async (task) => {
       console.log('Sending', task.payload.invoiceId)

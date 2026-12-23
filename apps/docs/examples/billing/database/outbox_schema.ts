@@ -9,5 +9,12 @@ export const outboxSchema = createOutboxSchema({
   },
 })
 
-export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttemptOutcomeEnum } =
-  outboxSchema
+export const {
+  tasks,
+  taskAttempts,
+  taskWorkers,
+  inbox,
+  switches,
+  taskStateEnum,
+  taskAttemptOutcomeEnum,
+} = outboxSchema

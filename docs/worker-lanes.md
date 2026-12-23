@@ -44,6 +44,8 @@ node ace outbox:run --lane=main      # everything, and the builds while no build
 
 Kinds are checked by the compiler in the config, and by the command when it starts. `--only`, `--exclude`, `--concurrency` and `--defer=sites:site.build,site.check` replace the matching option of the lane, or do without one.
 
+A lane says which worker runs a kind. A [switch](./getting-started.md#hold-tasks-with-switches) says whether any of them does: while it is off, no lane claims its kinds.
+
 ## Failover
 
 Every worker writes its name, its lanes and the time in the worker table every 15 seconds. `deferWhenOnline` reads that table.
@@ -98,22 +100,18 @@ const site = z.object({ siteId: z.uuid() })
 
 export const tasks = defineTasks()({
   'site.build': {
-    internal: true,
     payload: site,
     handler: lazyHandler(() => import('#tasks/site/build')),
   },
   'site.check': {
-    internal: true,
     payload: site,
     handler: lazyHandler(() => import('#tasks/site/check')),
   },
   'rates.refresh': {
-    internal: true,
     clock: { every: 15 * 60_000 },
     handler: lazyHandler(() => import('#tasks/rates/refresh')),
   },
   'outbox.purge': {
-    internal: true,
     clock: { dailyAt: '04:00', timeZone: 'Europe/Paris' },
     handler: lazyHandler(() => import('#tasks/outbox/purge')),
   },
@@ -122,7 +120,7 @@ export const tasks = defineTasks()({
 
 - `every` counts from the end of the last run. `dailyAt` is a local time that follows daylight saving.
 - A standing task never ends as `FAILED`. It retries along the ladder, at most an hour apart, and no later than its next run.
-- A standing task cannot be cancelled. Turn its switch off instead.
+- A standing task cannot be cancelled. Give its kind a [switch](./getting-started.md#hold-tasks-with-switches), and disable that instead.
 - `taskAgain({ at })` picks the next run itself, once.
 
 The engine never deletes tasks by itself. This handler keeps 30 days of finished tasks and 180 days of failed ones, the defaults:

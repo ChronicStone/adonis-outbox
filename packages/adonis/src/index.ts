@@ -8,6 +8,17 @@ export { drivers } from './drivers.js'
 
 export { lazyHandler } from './lazy_handler.js'
 
+// Takes the place of the one of `core`, which knows no driver.
+export { defineSwitches } from './switches.js'
+
+export type {
+  AdonisSwitchCatalog,
+  CustomSwitchStore,
+  CustomWritableSwitchStore,
+  SwitchStoreModule,
+  SwitchStoreSource,
+} from './switches.js'
+
 export type {
   FromApp,
   InferOutboxConfig,
@@ -19,6 +30,7 @@ export type {
   OutboxLane,
   OutboxListenUrl,
   OutboxRecordInput,
+  OutboxSwitchProvider,
   OutboxTaskOf,
   RegisteredDeliveryDefinition,
   RegisteredExtraFilters,
@@ -26,7 +38,10 @@ export type {
   RegisteredOutboxInbox,
   RegisteredOutboxOverview,
   RegisteredOutboxService,
+  RegisteredOutboxSwitches,
   RegisteredOutboxWorker,
+  RegisteredSwitchesWritable,
+  RegisteredSwitchKey,
   RegisteredTask,
   RegisteredTaskRow,
   RegisteredTasks,

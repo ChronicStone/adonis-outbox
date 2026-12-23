@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "typecheck": "tsrs --noEmit -p billing && tsrs --noEmit -p billing/tsconfig.first-task.json && tsrs --noEmit -p billing/tsconfig.deliveries.json && tsrs --noEmit -p lucid && tsrs --noEmit -p sites"
+    "typecheck": "tsrs --noEmit -p billing && tsrs --noEmit -p billing/tsconfig.first-task.json && tsrs --noEmit -p billing/tsconfig.deliveries.json && tsrs --noEmit -p lucid && tsrs --noEmit -p sites && tsrs --noEmit -p switches && tsrs --noEmit -p switches/tsconfig.per-environment.json"
   },
   "dependencies": {
     "@adonisjs/core": "^7.7.2",

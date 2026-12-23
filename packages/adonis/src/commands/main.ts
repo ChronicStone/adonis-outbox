@@ -8,6 +8,10 @@ const commands = new Map<string, CommandLoader>([
   ['outbox:reclaim', () => import('./outbox_reclaim.js')],
   ['outbox:run', () => import('./outbox_run.js')],
   ['outbox:status', () => import('./outbox_status.js')],
+  ['outbox:switch:disable', () => import('./outbox_switch_disable.js')],
+  ['outbox:switch:enable', () => import('./outbox_switch_enable.js')],
+  ['outbox:switch:reset', () => import('./outbox_switch_reset.js')],
+  ['outbox:switches', () => import('./outbox_switches.js')],
 ])
 
 /** The commands Ace lists. Part of its loader contract, with `getCommand`. */

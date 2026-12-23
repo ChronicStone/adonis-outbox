@@ -1120,9 +1120,8 @@ describe("an operator's reset", () => {
     const setup = await delivery({ database })
 
     const { adapter, service, worker, only } = outbox(
-      defineTasks<string, MemoryTransaction>()({
+      defineTasks<never, MemoryTransaction>()({
         send: {
-          internal: true,
           handler: {
             run: async (task) =>
               deliveryTaskOutcome(await setup.run(task.runs === 1 ? vanish : accept)),

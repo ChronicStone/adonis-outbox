@@ -14,6 +14,12 @@ test('exposes the package entry point', () => {
     createMemoryAdapter: expect.any(Function),
     createMemoryDeliveryStore: expect.any(Function),
     createMemoryInboxStore: expect.any(Function),
+    OutboxSwitches: expect.any(Function),
+    defineSwitches: expect.any(Function),
+    createMemorySwitchStore: expect.any(Function),
+    createStaticSwitchStore: expect.any(Function),
+    createEnvSwitchStore: expect.any(Function),
+    isWritableSwitchStore: expect.any(Function),
   })
 })
 
@@ -39,6 +45,8 @@ test('ships its timings as defaults', () => {
     heartbeatMs: 30_000,
     fenceMarginMs: 5000,
     switchCacheMs: 5000,
+    switchReadTimeoutMs: 2000,
+    switchOnError: 'hold',
     workerPresenceMs: 15_000,
     backlogSampleMs: 30_000,
     workerStaleMs: 60_000,

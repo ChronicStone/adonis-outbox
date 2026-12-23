@@ -11,7 +11,7 @@ import { createPool, DATABASE_URL, FakeLucid } from './database.js'
 import Operations from './fixtures/app/operations.js'
 import { createApp } from './support.js'
 
-const tasks = defineTasks()({ invoice: { internal: true, handler: async () => taskDone() } })
+const tasks = defineTasks()({ invoice: { handler: async () => taskDone() } })
 
 type AnyOutbox = OutboxService<any, any, any, any, any>
 
@@ -96,7 +96,7 @@ describe.each(['drizzle', 'lucid'] as const)('an outbox that is injected, on %s'
     const until = new Date(Date.now() + 3_600_000)
 
     const waiting = {
-      invoice: { internal: true, handler: async () => taskWait({ reason: 'APPROVAL', until }) },
+      invoice: { handler: async () => taskWait({ reason: 'APPROVAL', until }) },
     } as const
 
     await outbox.recordMany([invoice('1', 'acme'), invoice('2', 'acme'), invoice('3', 'other')])
@@ -150,7 +150,7 @@ describe.each(['drizzle', 'lucid'] as const)('an outbox that is injected, on %s'
     const { outbox, worker } = await setup()
 
     const failing = {
-      invoice: { internal: true, handler: async () => taskFail({ code: 'REFUSED' }) },
+      invoice: { handler: async () => taskFail({ code: 'REFUSED' }) },
     } as const
 
     const { id } = await outbox.record(invoice('1', 'acme'))

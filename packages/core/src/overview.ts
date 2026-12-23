@@ -1,5 +1,12 @@
 import { DEFAULT_OUTBOX_OPTIONS, TASK_STATES } from './constants.js'
-import type { AnyTaskRegistry, TaskBacklogPoint, TaskState } from './types.js'
+import type { SwitchEffectiveState, SwitchStatus } from './outbox_switches.js'
+import { switchKeyOf } from './switch_keys.js'
+import type {
+  AnyTaskKindDefinition,
+  AnyTaskRegistry,
+  TaskBacklogPoint,
+  TaskState,
+} from './types.js'
 
 /** The open tasks of one kind, state and standing flag. */
 export interface TaskKindCount {
@@ -17,14 +24,17 @@ export interface TaskKindSummary {
   /** False for a kind found in the database that the registry no longer knows. */
   registered: boolean
   switch: string | null
+  /** False too when the switches could not be read. `switchState` tells the two apart. */
   switchEnabled: boolean | null
+  /** Null for a kind without a switch. */
+  switchState: SwitchEffectiveState | null
   clock: boolean
   running: number
   /** Due and claimable. */
   queued: number
   /** Scheduled for later, standing tasks left out. */
   waiting: number
-  /** Queued behind a switch that is off. */
+  /** Queued behind a switch that is off, or that could not be read. */
   held: number
   failed: number
   lastRunAt: Date | null
@@ -32,10 +42,32 @@ export interface TaskKindSummary {
   late: boolean
 }
 
+/** A switch, with the tasks of its kinds. */
+export type OverviewSwitch<TKey extends string = string> = SwitchStatus<TKey> & {
+  held: number
+  running: number
+}
+
+/** The switch of a kind and what it says now. One that `states` leaves out could not be read. */
+export const describeSwitch = (
+  definition: AnyTaskKindDefinition | undefined,
+  states: ReadonlyMap<string, SwitchEffectiveState>,
+) => {
+  const key = switchKeyOf(definition)
+  const switchState = key === null ? null : (states.get(key) ?? 'unavailable')
+
+  return {
+    switch: key,
+    switchEnabled: switchState === null ? null : switchState === 'enabled',
+    switchState,
+  }
+}
+
 export const summarizeKinds = (input: {
   rows: readonly TaskKindCount[]
   registry: AnyTaskRegistry
-  enabled: ReadonlySet<string>
+  /** What each switch says now. One left out could not be read, and holds its kinds. */
+  switchStates: ReadonlyMap<string, SwitchEffectiveState>
   failures: readonly { kind: string }[]
   lastRuns: readonly { kind: string; lastAt: Date }[]
   now: Date
@@ -53,8 +85,7 @@ export const summarizeKinds = (input: {
 
   return kinds.toSorted().map((kind) => {
     const definition = input.registry[kind]
-    const switchKey = definition?.switch ?? null
-    const switchEnabled = switchKey === null ? null : input.enabled.has(switchKey)
+    const ownSwitch = describeSwitch(definition, input.switchStates)
     const counts = { running: 0, queued: 0, waiting: 0, held: 0 }
     let oldestDueAt: Date | null = null
     let lastRunAt: Date | null = null
@@ -72,7 +103,7 @@ export const summarizeKinds = (input: {
 
       if (row.state === TASK_STATES.RUNNING) {
         counts.running += row.total
-      } else if (row.state === TASK_STATES.QUEUED && switchEnabled === false) {
+      } else if (row.state === TASK_STATES.QUEUED && ownSwitch.switchEnabled === false) {
         counts.held += row.total
       } else if (row.state === TASK_STATES.QUEUED) {
         counts.queued += row.due
@@ -87,8 +118,7 @@ export const summarizeKinds = (input: {
     return {
       kind,
       registered: definition !== undefined,
-      switch: switchKey,
-      switchEnabled,
+      ...ownSwitch,
       clock: definition?.clock !== undefined,
       ...counts,
       failed: input.failures.filter((failure) => failure.kind === kind).length,

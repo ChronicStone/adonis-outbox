@@ -8,7 +8,7 @@ import {
 } from '../src/index.js'
 import { deferred, outbox } from './support.js'
 
-const registry = { mail: { internal: true, handler: async () => taskDone() } } as const
+const registry = { mail: { handler: async () => taskDone() } } as const
 const base = { kind: 'mail', createdBy: 'test' } as const
 
 describe('a transaction', () => {

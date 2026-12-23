@@ -5,8 +5,13 @@ import type {
   MemoryTransaction,
   OutboxAdapter,
   OutboxTask,
+  WritableSwitchStore,
 } from '@adonis-outbox/core'
-import type { DrizzleDatabase, DrizzleInboxStoreOptions } from '@adonis-outbox/drizzle'
+import type {
+  DrizzleDatabase,
+  DrizzleInboxStoreOptions,
+  DrizzleSwitchStoreOptions,
+} from '@adonis-outbox/drizzle'
 import type {
   DrizzleAdapterOptions,
   DrizzleDatabaseLike,
@@ -111,8 +116,12 @@ export const drivers = {
     const { db, listenUrl, ...adapterOptions } = options
 
     return configProvider.create(async (app) => {
-      const { createDrizzleAdapter, createDrizzleDeliveryStore, createDrizzleInboxStore } =
-        await import('@adonis-outbox/drizzle')
+      const {
+        createDrizzleAdapter,
+        createDrizzleDeliveryStore,
+        createDrizzleInboxStore,
+        createDrizzleSwitchStore,
+      } = await import('@adonis-outbox/drizzle')
 
       const connection: any = await fromApp(app, db)
 
@@ -125,11 +134,17 @@ export const drivers = {
       )
 
       // SAFETY: `OutboxSchemaLike` is any schema of `createOutboxSchema`, without its Drizzle types.
-      const { inbox } = options.schema as Partial<DrizzleInboxStoreOptions['schema']>
+      const { inbox, switches } = options.schema as Partial<
+        DrizzleInboxStoreOptions['schema'] & DrizzleSwitchStoreOptions['schema']
+      >
 
       // A schema written before the inbox existed has none.
       const inboxStore: InboxStore<any> | undefined =
         inbox && createDrizzleInboxStore<DrizzleDatabase>({ db: connection, schema: { inbox } })
+
+      // Nor one written before the switches did.
+      const switchStore: WritableSwitchStore<any> | undefined =
+        switches && createDrizzleSwitchStore({ db: connection, schema: { switches } })
 
       const createDeliveryStore = (definition: DrizzleDeliveryDefinitionLike): DeliveryStore<any> =>
         createDrizzleDeliveryStore<DrizzleDatabase, any, any>({
@@ -138,7 +153,7 @@ export const drivers = {
           definition: definition as any,
         })
 
-      return { adapter, inboxStore, createDeliveryStore, listenUrl }
+      return { adapter, inboxStore, switchStore, createDeliveryStore, listenUrl }
     })
   },
 
@@ -158,8 +173,15 @@ export const drivers = {
     const { conflictMergeColumns, connectionName, filterColumns, listenUrl, schema } = options
 
     return configProvider.create(async (app) => {
-      const [{ createLucidAdapter, createLucidDeliveryStore, createLucidInboxStore }, database] =
-        await Promise.all([import('@adonis-outbox/lucid'), lucidDatabase(app)])
+      const [
+        {
+          createLucidAdapter,
+          createLucidDeliveryStore,
+          createLucidInboxStore,
+          createLucidSwitchStore,
+        },
+        database,
+      ] = await Promise.all([import('@adonis-outbox/lucid'), lucidDatabase(app)])
 
       const db = lucidConnection(database, connectionName)
 
@@ -171,6 +193,7 @@ export const drivers = {
       })
 
       const inboxStore: InboxStore<any> = createLucidInboxStore({ ...schema, db })
+      const switchStore: WritableSwitchStore<any> = createLucidSwitchStore({ ...schema, db })
 
       const createDeliveryStore = (definition: LucidDeliveryDefinition): DeliveryStore<any> =>
         createLucidDeliveryStore({
@@ -179,7 +202,7 @@ export const drivers = {
           db,
         })
 
-      return { adapter, inboxStore, createDeliveryStore, listenUrl }
+      return { adapter, inboxStore, switchStore, createDeliveryStore, listenUrl }
     })
   },
 
@@ -197,10 +220,16 @@ export const drivers = {
     NoDeliveryDefinition
   > {
     return configProvider.create(async () => {
-      const { createMemoryAdapter, createMemoryInboxStore } = await import('@adonis-outbox/core')
+      const { createMemoryAdapter, createMemoryInboxStore, createMemorySwitchStore } =
+        await import('@adonis-outbox/core')
+
       const adapter = createMemoryAdapter(options)
 
-      return { adapter, inboxStore: createMemoryInboxStore(adapter.database) }
+      return {
+        adapter,
+        inboxStore: createMemoryInboxStore(adapter.database),
+        switchStore: createMemorySwitchStore(),
+      }
     })
   },
 

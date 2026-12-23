@@ -156,7 +156,7 @@ describe('drivers.drizzle', () => {
     const app = await createApp()
     const resolved = await configProvider.resolve(app, driver)
 
-    expect(resolved).toMatchObject({ listenUrl: DATABASE_URL })
+    expect(resolved).toMatchObject({ listenUrl: DATABASE_URL, switchStore: { source: 'database' } })
   })
 
   test('keeps the deliveries of a definition in the same database', async () => {

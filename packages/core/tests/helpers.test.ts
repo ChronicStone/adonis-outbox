@@ -240,9 +240,9 @@ describe('distinct records', () => {
 const finish = async () => taskDone()
 
 const registry = {
-  mail: { internal: true, handler: finish },
-  'site.publish': { internal: true, handler: finish },
-  'site.photos': { internal: true, handler: finish },
+  mail: { handler: finish },
+  'site.publish': { handler: finish },
+  'site.photos': { handler: finish },
 } satisfies AnyTaskRegistry
 
 describe('worker kinds', () => {
@@ -279,13 +279,20 @@ test('summarizes kinds, holding those whose switch is off', () => {
     registry: {
       open: { switch: 'on', handler: finish },
       held: { switch: 'off', handler: finish },
-      clocked: { internal: true, clock: { every: 1000 }, handler: finish },
+      unread: { switch: 'unread', handler: finish },
+      free: { switch: false, handler: finish },
+      clocked: { clock: { every: 1000 }, handler: finish },
     },
-    enabled: new Set(['on']),
+    switchStates: new Map([
+      ['on', 'enabled'],
+      ['off', 'disabled'],
+    ]),
     rows: [
       { ...row, kind: 'open', state: 'QUEUED', total: 5, due: 2, oldestDueAt: EARLIER },
       { ...row, kind: 'open', state: 'RUNNING', total: 3 },
       { ...row, kind: 'held', state: 'QUEUED', total: 4, due: 4, oldestDueAt: EARLIER },
+      { ...row, kind: 'unread', state: 'QUEUED', total: 2, due: 1, oldestDueAt: EARLIER },
+      { ...row, kind: 'free', state: 'QUEUED', due: 1, oldestDueAt: NOW },
       { ...row, kind: 'clocked', state: 'QUEUED', standing: true },
       { ...row, kind: 'unknown', state: 'QUEUED', due: 1, oldestDueAt: NOW },
     ],
@@ -301,16 +308,19 @@ test('summarizes kinds, holding those whose switch is off', () => {
 
   expect(summary.map((each) => each.kind)).toStrictEqual([
     'clocked',
+    'free',
     'gone',
     'held',
     'open',
     'unknown',
+    'unread',
   ])
   expect(of('open')).toStrictEqual({
     kind: 'open',
     registered: true,
     switch: 'on',
     switchEnabled: true,
+    switchState: 'enabled',
     clock: false,
     running: 3,
     queued: 2,
@@ -322,6 +332,8 @@ test('summarizes kinds, holding those whose switch is off', () => {
     late: true,
   })
   expect(of('held')).toMatchObject({ held: 4, queued: 0, switchEnabled: false, late: false })
+  expect(of('unread')).toMatchObject({ held: 2, switchEnabled: false, switchState: 'unavailable' })
+  expect(of('free')).toMatchObject({ queued: 1, held: 0, switch: null, switchState: null })
   expect(of('clocked')).toMatchObject({ clock: true, waiting: 0, switchEnabled: null })
   expect(of('unknown')).toMatchObject({ registered: false, queued: 1, late: false })
   expect(taskBacklogPoints(summary, NOW).find((point) => point.kind === 'open')).toStrictEqual({

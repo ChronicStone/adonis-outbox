@@ -28,7 +28,7 @@ ${RECORD('tx')}`,
 ${RECORD('trx')}`,
   },
   define: {
-    code: `export const tasks = defineTasks<'mailer'>()({
+    code: `export const tasks = defineTasks(switches)({
   'invoice.send': {
     switch: 'mailer',
     payload: vine.create({ invoiceId: vine.string().uuid() }),

@@ -209,10 +209,13 @@ export type HandlerResolver = <THandler extends TaskHandler<any, any, any>>(
 /** When a standing task runs again: after an interval, or at a local time that follows daylight saving. */
 export type TaskClock = { every: number } | { dailyAt: string; timeZone: string }
 
-/** Every kind names the switch that can hold it, or says it needs none. */
-export type TaskSwitchContract<TSwitch extends string = string> =
-  | { switch: TSwitch; internal?: never }
-  | { internal: true; switch?: never }
+/**
+ * Without switches, a kind says nothing. As soon as an application has some, every kind names the one
+ * that can hold it, or says with `false` that none does.
+ */
+export type TaskSwitchContract<TSwitch extends string = never> = [TSwitch] extends [never]
+  ? { switch?: undefined }
+  : { switch: TSwitch | false }
 
 type SchemaInput<TSchema> = TSchema extends AnySchema
   ? StandardSchemaV1.InferInput<TSchema>
@@ -237,13 +240,13 @@ export type TaskOfSchemas<
   TExtra extends object = Record<never, never>,
 > = OutboxTask<SchemaOutput<TPayload>, SchemaOutput<TResult>, TExtra>
 
-export type TaskKindDefinition<
+/** What a kind declares besides its switch. */
+export interface TaskKindFields<
   TPayload extends PayloadSchema | undefined = PayloadSchema | undefined,
   TResult extends AnySchema | undefined = AnySchema | undefined,
-  TSwitch extends string = string,
   TTx = any,
   TExtra extends object = Record<never, never>,
-> = {
+> {
   /**
    * Checked when the task is recorded and again when it runs. What it returns is stored as JSON,
    * so the schema must accept its own output (`z.coerce.date()`, not `z.date()`).
@@ -262,21 +265,37 @@ export type TaskKindDefinition<
     TTx,
     ReturnedResult<SchemaInput<TResult>>
   >
-} & TaskSwitchContract<TSwitch>
+}
+
+export type TaskKindDefinition<
+  TPayload extends PayloadSchema | undefined = PayloadSchema | undefined,
+  TResult extends AnySchema | undefined = AnySchema | undefined,
+  TSwitch extends string = never,
+  TTx = any,
+  TExtra extends object = Record<never, never>,
+> = TaskKindFields<TPayload, TResult, TTx, TExtra> & TaskSwitchContract<TSwitch>
 
 /** A definition whose schemas and handler types are not looked at. */
-export type AnyTaskKindDefinition = {
+export interface AnyTaskKindDefinition {
   payload?: AnySchema
   result?: AnySchema
   clock?: TaskClock
   serialKey?: string
   retryLadderMs?: readonly number[]
   handler: TaskHandlerInput<any, any, any>
-} & TaskSwitchContract
+  switch?: string | false
+}
 
 export type AnyTaskRegistry = Record<string, AnyTaskKindDefinition>
 
 export type TaskKind<TRegistry> = keyof TRegistry & string
+
+/** Every switch the kinds of a registry name. */
+export type TaskSwitch<TRegistry> = {
+  [K in keyof TRegistry]: TRegistry[K] extends { switch?: infer TSwitch }
+    ? Extract<TSwitch, string>
+    : never
+}[keyof TRegistry]
 
 // ---------------------------------------------------------------------------
 // Inference
@@ -386,15 +405,6 @@ export interface RecordedTask<TKind extends string = string> {
   dirty: boolean
   /** False when the record was merged into a task that was already live. */
   created: boolean
-}
-
-// ---------------------------------------------------------------------------
-// Switches
-// ---------------------------------------------------------------------------
-
-/** Says which switches are on. A kind whose switch is off keeps its tasks queued. */
-export interface SwitchProvider {
-  enabledKeys: () => Promise<Set<string>>
 }
 
 // ---------------------------------------------------------------------------

@@ -14,7 +14,13 @@ export interface LucidOutboxSchemaOptions<
 > {
   /** An existing Postgres schema. Left out, the `search_path` of the connection applies. */
   schemaName?: string
-  tableNames?: { tasks?: string; attempts?: string; workers?: string; inbox?: string }
+  tableNames?: {
+    tasks?: string
+    attempts?: string
+    workers?: string
+    inbox?: string
+    switches?: string
+  }
   enumNames?: { state?: string; outcome?: string }
   /** An SQL expression, such as `uuidv7()` from Postgres 18 on. Defaults to `gen_random_uuid()`. */
   idDefaultSql?: string
@@ -34,6 +40,22 @@ export interface OutboxWorkerColumns {
 export interface OutboxInboxColumns extends InboxMessage {
   processedAt: Date
 }
+
+/** What an operator last said of a switch. */
+export interface OutboxSwitchColumns {
+  key: string
+  /** Null once reset: the switch follows its default again. */
+  enabled: boolean | null
+  until: Date | null
+  reason: string
+  actorId: string | null
+  updatedAt: Date
+  /** Changes with each write. */
+  revision: string
+}
+
+/** What names the switch table. Accepts the full options of `createOutboxTables` as well. */
+export type LucidSwitchTableOptions = LucidOutboxSchemaOptions
 
 /** Statements to run in order. */
 export interface OutboxSql {
@@ -109,6 +131,15 @@ const columnTypes = (input: {
     messageId: 'text NOT NULL',
     processedAt: 'timestamptz NOT NULL DEFAULT now()',
   } satisfies ColumnTypes<OutboxInboxColumns>,
+  switches: {
+    key: 'text PRIMARY KEY',
+    enabled: 'boolean',
+    until: 'timestamptz',
+    reason: 'text NOT NULL',
+    actorId: 'text',
+    updatedAt: 'timestamptz NOT NULL DEFAULT now()',
+    revision: 'uuid NOT NULL DEFAULT gen_random_uuid()',
+  } satisfies ColumnTypes<OutboxSwitchColumns>,
 })
 
 const quoteColumns = <TColumn extends string>(
@@ -150,6 +181,7 @@ export const resolveSchema = (options: LucidOutboxSchemaOptions = {}) => {
     attempts: options.tableNames?.attempts ?? 'outbox_task_attempt',
     workers: options.tableNames?.workers ?? 'outbox_worker',
     inbox: options.tableNames?.inbox ?? 'outbox_inbox',
+    switches: options.tableNames?.switches ?? 'outbox_switch',
   }
 
   const tables = {
@@ -157,6 +189,7 @@ export const resolveSchema = (options: LucidOutboxSchemaOptions = {}) => {
     attempts: quoteQualified(schemaName, names.attempts),
     workers: quoteQualified(schemaName, names.workers),
     inbox: quoteQualified(schemaName, names.inbox),
+    switches: quoteQualified(schemaName, names.switches),
   }
 
   const enums = {
@@ -184,6 +217,7 @@ export const resolveSchema = (options: LucidOutboxSchemaOptions = {}) => {
       attempts: quoteColumns(types.attempts, columnNaming),
       workers: quoteColumns(types.workers, columnNaming),
       inbox: quoteColumns(types.inbox, columnNaming),
+      switches: quoteColumns(types.switches, columnNaming),
     },
     extraColumns: resolveExtraColumns(options.extraTaskColumns ?? [], {
       naming: columnNaming,
@@ -248,6 +282,15 @@ const createIndexes = ({ columns, names, tables }: ResolvedSchema) => {
   ]
 }
 
+const switchTableSql = ({ columns, tables, types }: ResolvedSchema): OutboxSql => ({
+  up: [createTable(tables.switches, declareColumns(columns.switches, types.switches))],
+  down: [`DROP TABLE IF EXISTS ${tables.switches}`],
+})
+
+/** The statements that create and drop the switch table alone. `generateOutboxSql` has them too. */
+export const generateOutboxSwitchSql = (options: LucidSwitchTableOptions = {}): OutboxSql =>
+  switchTableSql(resolveSchema(options))
+
 /**
  * The statements that create and drop the outbox, to run or to copy into a migration of any tool.
  * Each can run again: what exists is left as it is, so a column added to `extraTaskColumns` later
@@ -256,6 +299,7 @@ const createIndexes = ({ columns, names, tables }: ResolvedSchema) => {
 export const generateOutboxSql = (options: LucidOutboxSchemaOptions = {}): OutboxSql => {
   const schema = resolveSchema(options)
   const { columns, enums, extraColumns, tables, types } = schema
+  const switches = switchTableSql(schema)
 
   return {
     up: [
@@ -272,9 +316,11 @@ export const generateOutboxSql = (options: LucidOutboxSchemaOptions = {}): Outbo
         // What makes a second delivery wait for the first, then find it.
         `PRIMARY KEY (${columns.inbox.consumer}, ${columns.inbox.messageId})`,
       ]),
+      ...switches.up,
       ...createIndexes(schema),
     ],
     down: [
+      ...switches.down,
       `DROP TABLE IF EXISTS ${tables.inbox}`,
       `DROP TABLE IF EXISTS ${tables.workers}`,
       `DROP TABLE IF EXISTS ${tables.attempts}`,

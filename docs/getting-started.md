@@ -36,7 +36,7 @@ npx drizzle-kit migrate
 node ace migration:run
 ```
 
-Both create `outbox_task`, `outbox_task_attempt`, `outbox_worker` and `outbox_inbox`. [Drizzle](./drizzle.md) and [Lucid](./lucid.md) explain how to rename them and add your own columns.
+Both create `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox` and `outbox_switch`. [Drizzle](./drizzle.md) and [Lucid](./lucid.md) explain how to rename them and add your own columns.
 
 ## 3. Declare a task
 
@@ -45,16 +45,13 @@ Both create `outbox_task`, `outbox_task_attempt`, `outbox_worker` and `outbox_in
 import { defineTasks, lazyHandler } from 'adonis-outbox'
 import vine from '@vinejs/vine'
 
-export const tasks = defineTasks<'mailer'>()({
+export const tasks = defineTasks()({
   'invoice.send': {
-    switch: 'mailer',
     payload: vine.create({ invoiceId: vine.string().uuid() }),
     handler: lazyHandler(() => import('#tasks/invoice/send')),
   },
 })
 ```
-
-`defineTasks<'mailer'>()` lists the switches that exist. A kind that calls the outside world names one of them, and the others say `internal: true`.
 
 `lazyHandler` is needed because the handler is typed from this registry. Without it, TypeScript refuses the two as circular.
 
@@ -140,7 +137,7 @@ Passing `db`, `undefined` or `null` instead of the transaction throws `E_OUTBOX_
 node ace outbox:run
 ```
 
-Run it as its own process, next to the web server. In another terminal, `node ace outbox:status` shows what is due, running, waiting, held by a switch or failed.
+Run it as its own process, next to the web server. In another terminal, `node ace outbox:status` shows what is due, running, waiting, held by a [switch](#hold-tasks-with-switches) or failed.
 
 A worker looks for new tasks once a second. To start them as soon as the transaction commits, give the driver a `listenUrl`. It must be a direct connection to Postgres, because `LISTEN` does not work through a transaction-mode pooler.
 
@@ -150,14 +147,12 @@ import { defineConfig, drivers } from 'adonis-outbox'
 import type { InferOutboxConfig } from 'adonis-outbox'
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
-import { features } from '#services/features'
 import env from '#start/env'
 import { tasks } from '#start/tasks'
 
 const outboxConfig = defineConfig({
   driver: drivers.drizzle({ db, schema: outboxSchema, listenUrl: env.get('DATABASE_URL') }),
   tasks,
-  switches: { enabledKeys: () => features.enabledKeys() },
   options: { concurrency: 4 },
 })
 
@@ -168,7 +163,134 @@ declare module 'adonis-outbox' {
 }
 ```
 
-`switches.enabledKeys()` returns the names of the switches that are on. Left out, they all are. A worker trusts the answer for five seconds. Turning a switch off stops new claims, not a handler that is already running.
+## Hold tasks with switches
+
+When a provider is down, its tasks would use up their retries for nothing. A switch holds them: while it is off, the tasks of its kinds stay queued, and they run once it is back on. Nothing is dropped, and a handler that is already running is not interrupted.
+
+Declare the switches in a file of their own:
+
+```ts
+// start/switches.ts
+import { defineSwitches } from 'adonis-outbox'
+
+export const switches = defineSwitches({
+  mailer: { description: 'Every e-mail' },
+  crm: { default: 'disabled' },
+})
+```
+
+A switch is on until someone turns it off, unless its `default` is `disabled`.
+
+Give them to `defineTasks`. Every kind then names the switch that can hold it, or says `switch: false`. Leaving it out is a compile error, so a new kind that calls a provider cannot be forgotten.
+
+```ts
+// start/tasks.ts
+import { defineTasks, lazyHandler } from 'adonis-outbox'
+import vine from '@vinejs/vine'
+import { switches } from '#start/switches'
+
+export const tasks = defineTasks(switches)({
+  'invoice.send': {
+    switch: 'mailer',
+    payload: vine.create({ invoiceId: vine.string().uuid() }),
+    handler: lazyHandler(() => import('#tasks/invoice/send')),
+  },
+  'site.build': {
+    switch: false,
+    payload: vine.create({ siteId: vine.string().uuid() }),
+    handler: lazyHandler(() => import('#tasks/site/build')),
+  },
+})
+```
+
+Then say in `config/outbox.ts` where their state is kept. `switches.database()` uses the `outbox_switch` table of step 2:
+
+```ts
+// config/outbox.ts
+import { defineConfig, drivers } from 'adonis-outbox'
+import type { InferOutboxConfig } from 'adonis-outbox'
+import { outboxSchema } from '#database/outbox_schema'
+import { db } from '#services/db'
+import env from '#start/env'
+import { switches } from '#start/switches'
+import { tasks } from '#start/tasks'
+
+const outboxConfig = defineConfig({
+  driver: drivers.drizzle({ db, schema: outboxSchema, listenUrl: env.get('DATABASE_URL') }),
+  tasks,
+  switches: switches.database(),
+  options: { concurrency: 4 },
+})
+
+export default outboxConfig
+
+declare module 'adonis-outbox' {
+  interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
+}
+```
+
+`defineConfig` refuses tasks that name a switch its `switches` do not define.
+
+| Where the switches are kept            | Changed by                                                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `switches.database()`                  | Operators, while the workers run. A switch nobody touched has no row, and follows its default.                                                                              |
+| `switches.env({ mailer: env.get(…) })` | The environment, with a restart. Takes `true`, `false`, `1` or `0`, and refuses anything else when the app starts. `{ requireAll: true }` also refuses one without a value. |
+| `switches.static({ mailer: false })`   | The code.                                                                                                                                                                   |
+| `switches.memory()`                    | This process only, for tests.                                                                                                                                               |
+| `switches.custom(…)`                   | Your own store, such as [the feature flags you already have](./existing-schema.md#keep-your-own-switches).                                                                  |
+
+### Turn one off
+
+From a terminal:
+
+```sh
+node ace outbox:switches             # each switch, its state and the kinds it holds
+node ace outbox:switch:disable mailer --reason="Provider outage" --for=2h
+node ace outbox:switch:enable mailer --reason="Provider is back"
+node ace outbox:switch:reset mailer --reason="Incident is over"   # back to its default
+```
+
+`--reason` is required, and `--actor` says who. `--for` takes `90s`, `30m`, `2h`, `1h30m` or `1d`: the switch then follows its default again by itself. The three commands that change a switch refuse one that is read-only (`E_SWITCH_READ_ONLY`), or kept in the memory of a process (`E_SWITCH_PROCESS_LOCAL`).
+
+From a back office:
+
+```ts
+// app/services/mail_switch.ts
+import { outboxSwitches } from 'adonis-outbox/service'
+
+export const holdMails = async (actorId: string, seen: { revision: string | null }) =>
+  outboxSwitches.disable('mailer', {
+    reason: 'Provider outage',
+    actorId,
+    until: new Date(Date.now() + 2 * 3_600_000), // left out, until someone enables it
+    ifRevision: seen.revision, // left out, the last change wins
+  })
+```
+
+`disable`, `enable` and `reset` return the switch as it is now, as `list()` and `get(key)` do. With the `revision` the operator saw, a switch that someone else changed since is refused with `E_SWITCH_CONFLICT`. They do not check who calls them: keep your authorization in front.
+
+They only exist when the switches can be written. With a store that depends on the environment, check it first:
+
+```ts
+import { outboxSwitches } from 'adonis-outbox/service'
+
+// config/outbox.ts has `app.inProduction ? switches.database() : switches.env({ … })`
+if (outboxSwitches.writable) {
+  await outboxSwitches.reset('mailer', { reason: 'Incident is over' })
+}
+```
+
+A change wakes the workers that have a `listenUrl`. The others read the switches again within five seconds.
+
+### When they cannot be read
+
+A store that fails, or takes longer than two seconds, never lets a held task through. Its switches become `unavailable`, and the tasks of their kinds stay queued. Kinds with `switch: false` go on.
+
+| Option                | Default   | What it does                                                                                                           |
+| --------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `switchCacheMs`       | 5 seconds | How long a worker trusts what it last read. With `0`, it reads the switches before each claim.                         |
+| `switchReadTimeoutMs` | 2 seconds | How long it waits for the store.                                                                                       |
+| `switchOnError`       | `'hold'`  | `'lastKnown'` goes on with what each switch last said, and holds only the ones it never read since the worker started. |
 
 ## Validating payloads
 
@@ -181,18 +303,15 @@ import { z } from 'zod'
 
 export const examples = defineTasks()({
   'report.vine': {
-    internal: true,
     payload: vine.create({ accountId: vine.string().uuid(), pages: vine.number().optional() }),
     handler: async (task) => taskDone({ account: task.payload.accountId }),
   },
   'report.zod': {
-    internal: true,
     payload: z.object({ accountId: z.uuid(), day: z.coerce.date() }),
     result: z.object({ rows: z.number() }),
     handler: async (task) => taskDone({ rows: task.payload.day.getDate() }),
   },
   'report.typed': {
-    internal: true,
     payload: unchecked<{ accountId: string }>(), // typed, never checked
     handler: async (task) => taskDone({ account: task.payload.accountId }),
   },
@@ -214,7 +333,19 @@ import { outboxWorker } from 'adonis-outbox/service'
 const ran = await outboxWorker.processDue()
 ```
 
-`drivers.memory()` keeps tasks in memory, for a test that needs no database.
+It reads the switches afresh, and throws `E_SWITCH_UNAVAILABLE` when one it needs cannot be read. `outboxSwitches.fake()` keeps them in memory until `restore()`, whatever their store:
+
+```ts
+import { outboxSwitches, outboxWorker } from 'adonis-outbox/service'
+
+outboxSwitches.fake({ mailer: false })
+
+console.log(await outboxWorker.processDue()) // 0: the invoices are held
+
+outboxSwitches.restore()
+```
+
+`drivers.memory()` keeps tasks in memory, for a test that needs no database. `switches.database()` is then in memory too.
 
 ## Next
 

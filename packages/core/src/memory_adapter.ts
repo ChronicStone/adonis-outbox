@@ -60,6 +60,8 @@ export interface MemoryAdapter<
   readonly database: MemoryDatabase
   /** Every committed notification, by channel, oldest first. */
   readonly notifications: readonly string[]
+  /** What each of `notifications` carried, in the same order. Empty for a recorded task. */
+  readonly notificationPayloads: readonly string[]
   /** The committed rows, for assertions. */
   tasks: () => (OutboxTask & TExtra)[]
   attempts: () => OutboxTaskAttempt[]
@@ -146,6 +148,7 @@ export const createMemoryAdapter = <
   const attempts = new MemoryTable<OutboxTaskAttempt>('attempts')
   const workers = new MemoryTable<MemoryWorker>('workers')
   const notifications: string[] = []
+  const notificationPayloads: string[] = []
   const nextId = memoryIds()
 
   /** Locks the live task of this work, or the right to insert it. */
@@ -286,6 +289,7 @@ export const createMemoryAdapter = <
   return {
     database,
     notifications,
+    notificationPayloads,
     tasks: () => tasks.select(() => true).toSorted(byId),
     attempts: () => attempts.select(() => true).toSorted(byId),
     workers: () => workers.select(() => true),
@@ -293,9 +297,12 @@ export const createMemoryAdapter = <
     transaction: (run) => database.transaction(run),
     isTransaction: (tx) => tx instanceof MemoryTransaction,
 
-    async notify(channel, tx) {
+    async notify(channel, tx, payload = '') {
       await database.within(tx, (own) => {
-        own.afterCommit.push(() => notifications.push(channel))
+        own.afterCommit.push(() => {
+          notifications.push(channel)
+          notificationPayloads.push(payload)
+        })
       })
     },
 

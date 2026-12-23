@@ -67,6 +67,7 @@ test('exposes the package entry point', () => {
     createDrizzleAdapter: expect.any(Function),
     createDrizzleDeliveryStore: expect.any(Function),
     createDrizzleInboxStore: expect.any(Function),
+    createDrizzleSwitchStore: expect.any(Function),
     createOutboxSchema: expect.any(Function),
     generateDrizzleOutboxSql: expect.any(Function),
   })
@@ -77,8 +78,16 @@ describe('the names', () => {
     const plain = createOutboxSchema()
 
     expect(
-      [plain.tasks, plain.taskAttempts, plain.taskWorkers, plain.inbox].map(getTableName),
-    ).toStrictEqual(['outbox_task', 'outbox_task_attempt', 'outbox_worker', 'outbox_inbox'])
+      [plain.tasks, plain.taskAttempts, plain.taskWorkers, plain.inbox, plain.switches].map(
+        getTableName,
+      ),
+    ).toStrictEqual([
+      'outbox_task',
+      'outbox_task_attempt',
+      'outbox_worker',
+      'outbox_inbox',
+      'outbox_switch',
+    ])
     expect([plain.taskStateEnum.enumName, plain.taskAttemptOutcomeEnum.enumName]).toStrictEqual([
       'outbox_task_state',
       'outbox_task_attempt_outcome',
@@ -206,6 +215,29 @@ describe('the statements', () => {
     expect(generateDrizzleOutboxSql(createOutboxSchema())).toContain(
       'primary key ("consumer", "messageId")',
     )
+  })
+
+  test('create the table of the switches, unless the schema has none', () => {
+    const { switches: _switches, ...earlier } = createOutboxSchema()
+
+    expect(generateDrizzleOutboxSql(earlier)).not.toContain('switch')
+
+    const named = createOutboxSchema({ tableNames: { switches: 'job_switch' } })
+    const statements = generateDrizzleOutboxSql(named).split(';\n')
+
+    expect(statements.filter((statement) => statement.includes('switch'))).toStrictEqual([
+      [
+        'create table "job_switch" (',
+        '  "key" text not null primary key,',
+        '  "enabled" boolean,',
+        '  "until" timestamp with time zone,',
+        '  "reason" text not null,',
+        '  "actorId" text,',
+        '  "updatedAt" timestamp with time zone default now() not null,',
+        '  "revision" uuid default gen_random_uuid() not null',
+        ')',
+      ].join('\n'),
+    ])
   })
 
   test('need a name for every index', () => {

@@ -1,4 +1,10 @@
-import { defineTasks, taskDone } from '@adonis-outbox/core'
+import {
+  createStaticSwitchStore,
+  defineSwitches,
+  defineTasks,
+  OutboxSwitches,
+  taskDone,
+} from '@adonis-outbox/core'
 import type { TaskAttemptOutcome, TaskState } from '@adonis-outbox/core'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test'
 import { defined, HOUR_MS, testOutbox, VARIANTS } from './support.js'
@@ -7,15 +13,23 @@ const NOW = new Date('2026-11-29T10:30:00.000Z')
 const at = (hours: number) => new Date(NOW.getTime() + hours * HOUR_MS)
 const handler = async () => taskDone()
 
-const registry = defineTasks<'mailer'>()({
+const catalog = defineSwitches({ mailer: {} })
+
+const registry = defineTasks(catalog)({
   mail: { switch: 'mailer', handler },
-  sync: { internal: true, clock: { every: HOUR_MS }, handler },
+  sync: { switch: false, clock: { every: HOUR_MS }, handler },
 })
 
 describe.each(VARIANTS)('$name', (variant) => {
   const outbox = testOutbox(variant)
   const { adapter } = outbox
-  const { overview, service, worker } = outbox.services(registry)
+
+  const switches = new OutboxSwitches({
+    definitions: catalog.definitions,
+    store: createStaticSwitchStore(),
+  })
+
+  const { overview, service, worker } = outbox.services(registry, { switches })
 
   /** Records a task and closes it, as if it had run at that time. */
   const settled = async (input: { key: string; state: TaskState; hours: number }) => {

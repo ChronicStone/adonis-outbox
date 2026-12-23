@@ -17,8 +17,8 @@ const base = { createdBy: 'test' }
 const handler = async () => taskDone()
 
 const registry = defineTasks()({
-  mail: { internal: true, handler },
-  sync: { internal: true, serialKey: 'provider', clock: { every: HOUR_MS }, handler },
+  mail: { handler },
+  sync: { serialKey: 'provider', clock: { every: HOUR_MS }, handler },
 })
 
 const inputs = (count: number, prefix = '') =>
@@ -431,7 +431,6 @@ describe.each(VARIANTS)('$name', (variant) => {
       const { service: resetting } = outbox.services(
         defineTasks()({
           mail: {
-            internal: true,
             handler: {
               run: handler,
               requeue: async (_task, tx) => {

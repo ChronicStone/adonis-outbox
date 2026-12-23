@@ -185,6 +185,7 @@ export const generateDrizzleOutboxSql = (schema: OutboxSchema): string => {
     schema.taskAttempts,
     schema.taskWorkers,
     ...(schema.inbox ? [schema.inbox] : []),
+    ...(schema.switches ? [schema.switches] : []),
   ].map((table) => tableStatements(table))
 
   const enums = [schema.taskStateEnum, schema.taskAttemptOutcomeEnum].map(

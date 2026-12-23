@@ -56,6 +56,7 @@ describe(createOutboxTables, () => {
     expect(await enums()).toStrictEqual(['outbox_task_attempt_outcome', 'outbox_task_state'])
     expect(await tables()).toStrictEqual([
       'outbox_inbox',
+      'outbox_switch',
       'outbox_task',
       'outbox_task_attempt',
       'outbox_worker',
@@ -127,11 +128,20 @@ describe(createOutboxTables, () => {
       outbox_inbox_processed_idx:
         'CREATE INDEX outbox_inbox_processed_idx ON outbox_inbox USING btree (processed_at)',
     })
+    expect(await columns('outbox_switch')).toStrictEqual([
+      'key',
+      'enabled',
+      'until',
+      'reason',
+      'actor_id',
+      'updated_at',
+      'revision',
+    ])
   })
 
-  it('adds the inbox to the tables an earlier version created', async () => {
+  it('adds the inbox and the switches to the tables an earlier version created', async () => {
     await createOutboxTables(db, { schemaName })
-    await db.raw('drop table ??.outbox_inbox', [schemaName])
+    await db.raw('drop table ??.outbox_inbox, ??.outbox_switch', [schemaName, schemaName])
     await db.raw(
       `insert into ??.outbox_task (kind, key, created_by) values ('kept', '1', 'test')`,
       [schemaName],
@@ -142,7 +152,7 @@ describe(createOutboxTables, () => {
     const { rows } = await db.raw('select kind from ??.outbox_task', [schemaName])
 
     expect(rows).toStrictEqual([{ kind: 'kept' }])
-    expect(await tables()).toContain('outbox_inbox')
+    expect(await tables()).toStrictEqual(expect.arrayContaining(['outbox_inbox', 'outbox_switch']))
   })
 
   it('writes camelCase columns, other names and the extra columns when asked', async () => {
@@ -155,6 +165,7 @@ describe(createOutboxTables, () => {
         attempts: 'task_attempt',
         workers: 'task_worker',
         inbox: 'message_inbox',
+        switches: 'task_switch',
       },
       enumNames: { state: 'task_state', outcome: 'task_outcome' },
       extraTaskColumns: [
@@ -165,7 +176,13 @@ describe(createOutboxTables, () => {
 
     await createOutboxTables(db, options)
 
-    expect(await tables()).toStrictEqual(['message_inbox', 'task', 'task_attempt', 'task_worker'])
+    expect(await tables()).toStrictEqual([
+      'message_inbox',
+      'task',
+      'task_attempt',
+      'task_switch',
+      'task_worker',
+    ])
     expect(await enums()).toStrictEqual(['task_outcome', 'task_state'])
     expect(await columns('message_inbox')).toStrictEqual(['consumer', 'messageId', 'processedAt'])
     expect(await columns('task')).toStrictEqual(
@@ -229,6 +246,7 @@ describe(createOutboxTables, () => {
 
     expect(await tables()).toStrictEqual([
       'outbox_inbox',
+      'outbox_switch',
       'outbox_task',
       'outbox_task_attempt',
       'outbox_worker',
@@ -250,7 +268,7 @@ describe('in a Lucid migration', () => {
 
     await lucid.transaction((tx) => createOutboxTables(tx, { schemaName }))
 
-    expect(await tables()).toHaveLength(4)
+    expect(await tables()).toHaveLength(5)
 
     await dropOutboxTables(lucid.connection(), { schemaName })
 
@@ -276,6 +294,7 @@ describe('in a Lucid migration', () => {
     expect(await tables()).toStrictEqual([
       'account',
       'outbox_inbox',
+      'outbox_switch',
       'outbox_task',
       'outbox_task_attempt',
       'outbox_worker',
@@ -302,6 +321,7 @@ describe('quoted names', () => {
         attempts: `what? 'now'`,
         workers: '$$; select 1',
         inbox: `in"b'ox`,
+        switches: 'on? "off"',
       },
       enumNames: { state: `s'; end; $$`, outcome: 'o?"' },
       extraTaskColumns: [{ name: 'odd " ? name', sqlType: 'text' }],
@@ -310,7 +330,7 @@ describe('quoted names', () => {
     await createOutboxTables(db, options)
 
     expect(await tables()).toStrictEqual(
-      expect.arrayContaining([hostile, `what? 'now'`, '$$; select 1', `in"b'ox`]),
+      expect.arrayContaining([hostile, `what? 'now'`, '$$; select 1', `in"b'ox`, 'on? "off"']),
     )
     expect(await enums()).toStrictEqual(expect.arrayContaining([`s'; end; $$`, 'o?"']))
     expect(await columns(hostile)).toContain('odd " ? name')

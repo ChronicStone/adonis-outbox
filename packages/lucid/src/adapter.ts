@@ -298,8 +298,8 @@ export function createLucidAdapter(
     transaction: (run) => db.transaction(run),
     isTransaction: isTransactionClient,
 
-    notify: async (channel, tx) => {
-      await execute(sql`select pg_notify(${channel}, '')`, tx)
+    notify: async (channel, tx, payload = '') => {
+      await execute(sql`select pg_notify(${channel}, ${payload})`, tx)
     },
 
     insertTasks: async ({ records, stickyPayloadKeys, now }, tx) => {

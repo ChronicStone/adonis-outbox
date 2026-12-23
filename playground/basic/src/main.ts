@@ -8,14 +8,19 @@
  */
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { OutboxOverview, OutboxService, OutboxWorker } from 'adonis-outbox/core'
-import { createDrizzleAdapter } from 'adonis-outbox/drizzle'
+import {
+  OutboxOverview,
+  OutboxService,
+  OutboxSwitches,
+  OutboxWorker,
+  SWITCHES_NOTIFY_PAYLOAD,
+} from 'adonis-outbox/core'
+import { createDrizzleAdapter, createDrizzleSwitchStore } from 'adonis-outbox/drizzle'
 import { eq } from 'drizzle-orm'
 import { DATABASE_URL, DEMO_SCHEMA, openDatabase } from './database.js'
 import type { Transaction } from './database.js'
 import { orders, outboxSchema, tasks } from './schema.js'
-import { createTasks } from './tasks.js'
-import type { AppSwitch } from './tasks.js'
+import { appSwitches, createTasks } from './tasks.js'
 
 const TIMEOUT_MS = 8000
 
@@ -56,12 +61,21 @@ const registry = createTasks({
   },
 })
 
-const enabledSwitches = new Set<AppSwitch>(['emails.send'])
+const adapter = createDrizzleAdapter({ db, schema: outboxSchema })
+
+// What an operator says of a switch is kept in a table: every process of the application reads it.
+const switches = new OutboxSwitches({
+  ...appSwitches,
+  registry,
+  store: createDrizzleSwitchStore({ db, schema: outboxSchema }),
+  // Workers read the switches again as soon as one changes, not once their cache is old.
+  notify: () => adapter.notify(DEMO_SCHEMA, undefined, SWITCHES_NOTIFY_PAYLOAD),
+})
 
 const config = {
   registry,
-  adapter: createDrizzleAdapter({ db, schema: outboxSchema }),
-  switchProvider: { enabledKeys: () => Promise.resolve(new Set<string>(enabledSwitches)) },
+  adapter,
+  switches,
   options: {
     // Channels are shared by the whole database, so the example listens on its own.
     notifyChannel: DEMO_SCHEMA,
@@ -220,6 +234,57 @@ const showOverview = async () => {
   }
 }
 
+const showSwitches = async () => {
+  step('6. Hold the e-mails with a switch, then let them go')
+
+  const disabled = await switches.disable('emails', {
+    reason: 'Mail provider outage',
+    actorId: 'playground',
+  })
+
+  assert.equal(disabled.state, 'disabled')
+  detail('disabled', `${disabled.key}: "${disabled.reason}" by ${disabled.actorId}`)
+
+  const { task } = await db.transaction((tx) =>
+    placeOrder(tx, { email: 'alan@example.com', totalCents: 2500 }),
+  )
+
+  // Reads the switches afresh and claims what is due: the task is due, but its switch holds it.
+  assert.equal(await worker.processDue(), 0)
+
+  const held = await outbox.getTask(task.id)
+
+  assert.deepEqual({ state: held.state, runs: held.runs }, { state: 'QUEUED', runs: 0 })
+
+  const report = await overview.overview()
+  const emails = report.switches.find((status) => status.key === 'emails')
+
+  assert.ok(emails)
+  assert.deepEqual(
+    { state: emails.state, held: emails.held, kinds: emails.kinds, total: report.totals.held },
+    { state: 'disabled', held: 1, kinds: ['order.confirm'], total: 1 },
+  )
+  detail('overview.switches', `${emails.key} ${emails.state}, holds ${emails.held} task`)
+
+  const enabledAt = performance.now()
+
+  const enabled = await switches.enable('emails', {
+    reason: 'Mail provider is back',
+    actorId: 'playground',
+  })
+
+  assert.equal(enabled.state, 'enabled')
+  await until('the held task', () => isDone(task.id))
+  detail('enabled', `held task sent ${Math.round(performance.now() - enabledAt)} ms later`)
+
+  const after = await overview.overview()
+
+  assert.deepEqual(
+    after.switches.map((status) => [status.key, status.state, status.held]),
+    [['emails', 'enabled', 0]],
+  )
+}
+
 try {
   const firstTaskId = await showAtomicRecord()
 
@@ -227,8 +292,9 @@ try {
   await showWorker(firstTaskId)
   await showCoalescing()
   await showOverview()
+  await showSwitches()
 
-  assert.deepEqual(sentTo, ['ada@example.com', MISTYPED_EMAIL, CORRECTED_EMAIL])
+  assert.deepEqual(sentTo, ['ada@example.com', MISTYPED_EMAIL, CORRECTED_EMAIL, 'alan@example.com'])
 } finally {
   // A step that failed must not leave the worker waiting for the slow send.
   slowSend.resolve('released')

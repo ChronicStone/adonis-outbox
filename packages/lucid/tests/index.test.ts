@@ -6,8 +6,12 @@ test('exposes the package entry point', () => {
     'createLucidAdapter',
     'createLucidDeliveryStore',
     'createLucidInboxStore',
+    'createLucidSwitchStore',
+    'createOutboxSwitchTable',
     'createOutboxTables',
+    'dropOutboxSwitchTable',
     'dropOutboxTables',
     'generateOutboxSql',
+    'generateOutboxSwitchSql',
   ])
 })

@@ -45,6 +45,8 @@ export * from './outbox_overview.js'
 
 export * from './outbox_service.js'
 
+export * from './outbox_switches.js'
+
 export * from './outbox_worker.js'
 
 export * from './outcomes.js'
@@ -66,6 +68,10 @@ export { payloadMarkerKeys, readPayload, unchecked, validateSchema } from './sch
 export type { ValidationContext } from './schema.js'
 
 export * from './settlement.js'
+
+export * from './switch_store.js'
+
+export * from './switches.js'
 
 export * from './telemetry.js'
 

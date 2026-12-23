@@ -6,7 +6,9 @@ import { OutboxError, toError } from './errors.js'
 import { newHandler, TaskHandlers } from './handlers.js'
 import type { OutboxLifecycleHooks } from './hooks.js'
 import type { JsonRecord } from './json.js'
+import type { OutboxSwitches } from './outbox_switches.js'
 import { nextClockRun } from './schedule.js'
+import { kindsBySwitch } from './switch_keys.js'
 import { resolveTelemetry } from './telemetry.js'
 import type { OutboxTelemetry } from './telemetry.js'
 import type {
@@ -14,7 +16,6 @@ import type {
   AnyTaskRegistry,
   HandlerResolver,
   OutboxTask,
-  SwitchProvider,
   TaskClock,
   TaskExtraColumns,
 } from './types.js'
@@ -41,8 +42,8 @@ export interface OutboxConfig<
     TSettledTxResult,
     TReclaimedTxResult
   >
-  /** Left out, every switch is on. */
-  switchProvider?: SwitchProvider
+  /** The switches that can hold kinds. Needed as soon as one kind of the registry names a switch. */
+  switches?: OutboxSwitches<any, any>
   /** Left out, handler classes are built with `new` and no argument. */
   resolveHandler?: HandlerResolver
   /**
@@ -60,13 +61,15 @@ export const resolveConfig = <TTask extends OutboxTask, TTx>(config: {
   options?: Partial<OutboxOptions>
   telemetry?: Partial<OutboxTelemetry<TTask>>
   hooks?: OutboxLifecycleHooks<any, TTx, any, any>
-  switchProvider?: SwitchProvider
+  switches?: OutboxSwitches<any, any>
   resolveHandler?: HandlerResolver
 }) => {
-  const { registry } = config
+  const { registry, switches } = config
   const options = resolveOutboxOptions(config.options)
 
   assertRetryJitter(options)
+  assertSwitchReadTimeout(options)
+  assertSwitches(registry, switches)
 
   const telemetry = resolveTelemetry(config.telemetry)
   // The engine only knows rows. The registry's types are a promise its schemas keep.
@@ -76,7 +79,7 @@ export const resolveConfig = <TTask extends OutboxTask, TTx>(config: {
     options,
     telemetry,
     hooks,
-    switchProvider: config.switchProvider ?? everySwitchOn(registry),
+    switches,
     handlers: new TaskHandlers({
       registry,
       options,
@@ -93,6 +96,43 @@ const assertRetryJitter = ({ retryJitter }: Pick<OutboxOptions, 'retryJitter'>) 
     throw new OutboxError(`\`retryJitter\` must be at least 0 and below 1, not ${retryJitter}.`, {
       code: 'E_OUTBOX_OPTIONS',
     })
+  }
+}
+
+/** The longest a timer waits. Past it, or at `Infinity`, it fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1
+
+/** Throws on a time that would make every read of the switches fail. */
+export const assertSwitchReadTimeout = ({
+  switchReadTimeoutMs,
+}: Pick<OutboxOptions, 'switchReadTimeoutMs'>) => {
+  // Written so that `NaN` is refused too.
+  if (!(switchReadTimeoutMs > 0 && switchReadTimeoutMs <= MAX_TIMER_MS)) {
+    throw new OutboxError(
+      `\`switchReadTimeoutMs\` must be above 0 and at most ${MAX_TIMER_MS}, not ${switchReadTimeoutMs}.`,
+      { code: 'E_OUTBOX_OPTIONS' },
+    )
+  }
+}
+
+/** Throws on a kind whose switch nobody could ever read or change. */
+const assertSwitches = (
+  registry: AnyTaskRegistry,
+  switches: OutboxSwitches<any, any> | undefined,
+) => {
+  for (const [key, kinds] of kindsBySwitch(registry)) {
+    if (!switches) {
+      throw new OutboxError(
+        `${kinds.join(', ')} can be held by the switch ${key}, but this outbox has no \`switches\`.`,
+        { code: 'E_SWITCHES_NOT_CONFIGURED' },
+      )
+    }
+
+    if (!Object.hasOwn(switches.definitions, key)) {
+      throw new OutboxError(`No switch is defined as ${key}, which ${kinds.join(', ')} names.`, {
+        code: 'E_SWITCH_UNKNOWN',
+      })
+    }
   }
 }
 
@@ -140,17 +180,6 @@ export const assertClocks = (registry: AnyTaskRegistry) => {
     }
   }
 }
-
-const everySwitchOn = (registry: AnyTaskRegistry): SwitchProvider => ({
-  enabledKeys: () =>
-    Promise.resolve(
-      new Set(
-        Object.values(registry).flatMap((definition) =>
-          definition.switch ? [definition.switch] : [],
-        ),
-      ),
-    ),
-})
 
 /** Runs a hook that comes after commit: nothing can be undone anymore, so an error is only logged. */
 export const runAfterCommit = async (

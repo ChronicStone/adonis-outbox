@@ -2,6 +2,7 @@ import type { TracingChannel } from 'node:diagnostics_channel'
 import {
   deliveryRunChannel,
   settlementEvent,
+  switchChangeChannel,
   taskEventOutcome,
   taskExecuteChannel,
   taskReclaimChannel,
@@ -128,7 +129,8 @@ const closeDelivery = (span: Span, { run = {} }: DeliveryRunMessage) => {
 }
 
 /**
- * Traces the outbox: `outbox.record`, `task <kind>`, `outbox.reclaim` and `delivery <name>`.
+ * Traces the outbox: `outbox.record`, `task <kind>`, `outbox.reclaim`, `delivery <name>` and
+ * `outbox.switch.change`.
  *
  * ```ts
  * new NodeSDK({ instrumentations: [new OutboxInstrumentation()] })
@@ -192,6 +194,22 @@ export class OutboxInstrumentation {
             attributes: { 'delivery.id': id, 'delivery.name': name },
           }),
         close: closeDelivery,
+      }),
+      this.#trace(switchChangeChannel, {
+        open: ({ action, actorId, key }) =>
+          this.#tracer().startSpan('outbox.switch.change', {
+            attributes: {
+              'switch.key': key,
+              'switch.action': action,
+              'switch.actor_id': actorId ?? undefined,
+            },
+          }),
+        close: (span, { status }) => {
+          // Unset when the store refused the change.
+          if (status) {
+            span.setAttribute('switch.state', status.state)
+          }
+        },
       }),
     ]
   }

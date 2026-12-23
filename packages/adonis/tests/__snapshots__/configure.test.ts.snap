@@ -49,8 +49,15 @@ export const outboxSchema = createOutboxSchema()
  * drizzle-kit only creates the tables and enums a schema file exports: add this file to the
  * "schema" of drizzle.config.ts, then generate a migration.
  */
-export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttemptOutcomeEnum } =
-  outboxSchema"
+export const {
+  tasks,
+  taskAttempts,
+  taskWorkers,
+  inbox,
+  switches,
+  taskStateEnum,
+  taskAttemptOutcomeEnum,
+} = outboxSchema"
 `;
 
 exports[`configure > --driver=drizzle publishes the schema, the config and the tasks > tasks 1`] = `
@@ -63,13 +70,12 @@ exports[`configure > --driver=drizzle publishes the schema, the config and the t
 | "node ace make:task mail/send", then register it below:
 |
 |   'mail.send': {
-|     internal: true,
 |     payload: vine.create({ to: vine.string().email() }),
 |     handler: lazyHandler(() => import('#tasks/mail/send')),
 |   },
 |
-| A kind that calls the outside world names the switch that can hold it
-| ("switch: 'mailer'"). The others say "internal: true".
+| To hold some kinds while a provider is down, declare switches with
+| "defineSwitches" and give them to "defineTasks".
 |
 */
 import { defineTasks } from 'adonis-outbox'
@@ -135,7 +141,6 @@ import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox'
  * Register it in start/tasks.ts:
  *
  *   'mail.send': {
- *     internal: true,
  *     handler: lazyHandler(() => import('#tasks/mail/send')),
  *   },
  */

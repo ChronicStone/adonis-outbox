@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { defineTask, defineTasks, OutboxService, taskDone, unchecked } from '@adonis-outbox/core'
+import {
+  defineTask,
+  defineTasks,
+  OutboxService,
+  SWITCHES_NOTIFY_PAYLOAD,
+  taskDone,
+  unchecked,
+} from '@adonis-outbox/core'
 import { count } from 'drizzle-orm'
 import { Client } from 'pg'
 import { afterEach, describe, expect, test } from 'vite-plus/test'
@@ -26,8 +33,8 @@ const { adapter, attempts, change, countTasks, only, outbox, rows } = useOutbox(
 })
 
 const registry = defineTasks()({
-  mail: { internal: true, handler: async () => taskDone() },
-  sms: { internal: true, handler: async () => taskDone() },
+  mail: { handler: async () => taskDone() },
+  sms: { handler: async () => taskDone() },
 })
 
 const mail = (key: string, payload: Record<string, unknown> = {}) => ({
@@ -337,7 +344,6 @@ describe('one live task for each kind and key', () => {
 
     const { service, worker } = outbox({
       mail: defineTask({
-        internal: true,
         payload: unchecked<{ v: number }>(),
         handler: async (task) => {
           seen.push(task.payload.v)
@@ -498,13 +504,33 @@ describe('waking the workers', () => {
     expect(heard).toHaveLength(1)
   })
 
+  test('carries a payload when one is given, and waits for the commit with it', async () => {
+    const { heard, settled } = await listen()
+    const { channel } = database
+
+    await adapter.notify(channel)
+    await adapter.notify(channel, undefined, SWITCHES_NOTIFY_PAYLOAD)
+    await adapter.transaction(async (tx) => {
+      await adapter.notify(channel, tx, "it's")
+      await settled()
+
+      expect(heard).not.toContain(`${channel}:it's`)
+    })
+    await until(() => heard.length > 2, 'the notifications')
+
+    expect(heard).toStrictEqual([
+      `${channel}:`,
+      `${channel}:${SWITCHES_NOTIFY_PAYLOAD}`,
+      `${channel}:it's`,
+    ])
+  })
+
   test('runs a task within the poll interval as soon as its transaction commits', async () => {
     const ran = deferred<number>()
 
     const { createWorker, service } = outbox(
       {
         mail: defineTask({
-          internal: true,
           handler: async () => {
             ran.resolve(Date.now())
 

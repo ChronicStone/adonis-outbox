@@ -1,9 +1,13 @@
 import {
+  createStaticSwitchStore,
   OutboxFence,
   OutboxInbox,
   OutboxOverview,
   OutboxService,
+  OutboxSwitches,
   OutboxWorker,
+  resolveOutboxOptions,
+  SWITCHES_NOTIFY_PAYLOAD,
 } from '@adonis-outbox/core'
 import type {
   InboxStore,
@@ -23,17 +27,19 @@ type AnyOutboxConfig = OutboxConfig<any, any, any, any, any>
 
 type AnyHooks = OutboxLifecycleHooks<any, any, any, any>
 
-/** What the services share: one adapter, one set of hooks, one inbox. */
+/** What the services share: one adapter, one set of hooks, one inbox, one set of switches. */
 interface ResolvedOutbox {
   engine: EngineConfig<any, any, any, any, any>
   inboxStore: InboxStore<any>
+  /** Also there without any switch, unlike the ones of `engine`: it then has none to list. */
+  switches: OutboxSwitches<any, any>
   listenUrl: OutboxDriver['listenUrl']
 }
 
 /**
- * Registers `outbox`, `outbox.worker`, `outbox.fence`, `outbox.overview` and `outbox.inbox`. Each is
- * the alias of its class, which `@inject()` reads: both give the same instance, and swapping the
- * class in a test swaps both.
+ * Registers `outbox`, `outbox.worker`, `outbox.fence`, `outbox.overview`, `outbox.inbox` and
+ * `outbox.switches`. Each is the alias of its class, which `@inject()` reads: both give the same
+ * instance, and swapping the class in a test swaps both.
  */
 export default class OutboxProvider {
   #resolved: Promise<ResolvedOutbox> | null = null
@@ -90,11 +96,18 @@ export default class OutboxProvider {
       return new OutboxInbox({ store: inboxStore, options: engine.options })
     })
 
+    this.#singleton(OutboxSwitches, async () => {
+      const { switches } = await this.#resolve()
+
+      return switches
+    })
+
     this.app.container.alias('outbox', OutboxService)
     this.app.container.alias('outbox.worker', OutboxWorker)
     this.app.container.alias('outbox.fence', OutboxFence)
     this.app.container.alias('outbox.overview', OutboxOverview)
     this.app.container.alias('outbox.inbox', OutboxInbox)
+    this.app.container.alias('outbox.switches', OutboxSwitches)
   }
 
   /** Stops the workers this process runs. An application that only records has none. */
@@ -155,18 +168,31 @@ export default class OutboxProvider {
     }
 
     if (this.#isWarmingUp()) {
-      const { createMemoryAdapter, createMemoryDeliveryStore, createMemoryInboxStore } =
-        await import('@adonis-outbox/core')
+      const {
+        createMemoryAdapter,
+        createMemoryDeliveryStore,
+        createMemoryInboxStore,
+        createMemorySwitchStore,
+      } = await import('@adonis-outbox/core')
 
       const adapter = createMemoryAdapter()
+
+      const switches = new OutboxSwitches<any, any>({
+        definitions: config.switches?.definitions ?? {},
+        store: createMemorySwitchStore(),
+        registry: config.tasks,
+        options: config.options,
+      })
 
       return {
         engine: {
           ...shared,
           adapter,
+          switches: config.switches && switches,
           createDeliveryStore: () => createMemoryDeliveryStore({ database: adapter.database }),
         },
         inboxStore: createMemoryInboxStore(adapter.database),
+        switches,
         listenUrl: undefined,
       }
     }
@@ -182,26 +208,46 @@ export default class OutboxProvider {
       )
     }
 
-    const [emitter, logger, switchProvider, hooks, telemetry, delivery] = await Promise.all([
+    const [emitter, logger, switchStore, hooks, configuredTelemetry, delivery] = await Promise.all([
       this.app.container.make('emitter'),
       this.app.container.make('logger'),
-      fromApp(this.app, config.switches),
+      config.switches?.resolve(this.app, driver),
       fromApp(this.app, config.hooks),
       fromApp(this.app, config.telemetry),
       fromApp(this.app, config.delivery),
     ])
 
+    const telemetry = configuredTelemetry ?? logTo(logger)
+    const { notifyChannel } = resolveOutboxOptions(config.options)
+
+    const switches = new OutboxSwitches<any, any>({
+      definitions: config.switches?.definitions ?? {},
+      // Without a switch, there is nothing to read, and nothing to change either.
+      store: switchStore ?? createStaticSwitchStore(),
+      registry: config.tasks,
+      options: config.options,
+      telemetry,
+      notify: () => driver.adapter.notify(notifyChannel, undefined, SWITCHES_NOTIFY_PAYLOAD),
+      onChanged: (context) =>
+        both(
+          () => hooks?.onSwitchChanged?.(context),
+          () => emitter.emit('outbox:switch:changed', context),
+        ),
+    })
+
     return {
       engine: {
         ...shared,
         adapter: driver.adapter,
-        switchProvider,
-        telemetry: telemetry ?? logTo(logger),
+        // Left out, the engine refuses a task that names a switch.
+        switches: config.switches && switches,
+        telemetry,
         hooks: withEvents(hooks ?? {}, emitter),
         createDeliveryStore: driver.createDeliveryStore?.bind(driver),
         delivery,
       },
       inboxStore: driver.inboxStore ?? noInboxStore,
+      switches,
       listenUrl: driver.listenUrl,
     }
   }
@@ -239,6 +285,8 @@ const both = async (hook: () => void | Promise<void>, event: () => Promise<void>
 const withEvents = (hooks: AnyHooks, emitter: EmitterService): AnyHooks => ({
   onSettledInTx: hooks.onSettledInTx?.bind(hooks),
   onReclaimedInTx: hooks.onReclaimedInTx?.bind(hooks),
+  // `OutboxSwitches` runs it, then emits its event.
+  onSwitchChanged: hooks.onSwitchChanged?.bind(hooks),
   onSettled: async (context) => {
     const { txResult: _, ...event } = context
 

@@ -28,8 +28,8 @@ const base = { createdBy: 'test' }
 const handler = async () => taskDone()
 
 const registry = defineTasks()({
-  mail: { internal: true, handler },
-  sync: { internal: true, serialKey: 'provider', clock: { every: HOUR_MS }, handler },
+  mail: { handler },
+  sync: { serialKey: 'provider', clock: { every: HOUR_MS }, handler },
 })
 
 /** Puts the only task in a state no public call leads to directly. */
@@ -762,9 +762,8 @@ describe('operators', () => {
     let broken = false
 
     const setup = outbox(
-      defineTasks<string, MemoryTransaction>()({
+      defineTasks<never, MemoryTransaction>()({
         mail: {
-          internal: true,
           handler: {
             run: handler,
             async requeue(task, tx) {
@@ -819,7 +818,6 @@ describe('operators', () => {
     const setup = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           handler: {
             run: handler,
             abandon: async (task) => {
@@ -864,7 +862,6 @@ describe('operators', () => {
     const setup = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           handler: {
             run: handler,
             abandon: async () => {
@@ -948,7 +945,7 @@ describe('operators', () => {
     const { telemetry, logs } = recordingTelemetry()
 
     const setup = outbox(
-      defineTasks()({ mail: { internal: true, handler: { run: handler, abandon: throwBroken } } }),
+      defineTasks()({ mail: { handler: { run: handler, abandon: throwBroken } } }),
       { telemetry, hooks: { onCancelled: throwBroken } },
     )
 
@@ -1034,7 +1031,6 @@ describe('finding the hooks of a handler without running it', () => {
     const setup = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           handler: async () => {
             runs += 1
 
@@ -1069,7 +1065,7 @@ describe('finding the hooks of a handler without running it', () => {
         return taskDone()
       },
     ]) {
-      const setup = outbox(defineTasks()({ mail: { internal: true, handler: each } }))
+      const setup = outbox(defineTasks()({ mail: { handler: each } }))
       const { id } = await setup.service.record({ ...base, kind: 'mail', key: '1' })
 
       await setup.service.cancel({ taskId: id, reason: 'x' })
@@ -1109,7 +1105,7 @@ describe('finding the hooks of a handler without running it', () => {
     const { calls, loaders } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
 
     for (const load of loaders) {
-      const setup = outbox(defineTasks()({ mail: { internal: true, handler: load } }))
+      const setup = outbox(defineTasks()({ mail: { handler: load } }))
       const { id } = await setup.service.record({ ...base, kind: 'mail', key: '1' })
 
       await setup.service.cancel({ taskId: id, reason: 'x' })
@@ -1153,7 +1149,7 @@ describe('finding the hooks of a handler without running it', () => {
     const { calls, loaders } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
 
     for (const load of loaders) {
-      const setup = outbox(defineTasks()({ mail: { internal: true, handler: load } }))
+      const setup = outbox(defineTasks()({ mail: { handler: load } }))
       const { id } = await setup.service.record({ ...base, kind: 'mail', key: '1' })
 
       await setup.service.cancel({ taskId: id, reason: 'x' })
@@ -1185,7 +1181,7 @@ describe('finding the hooks of a handler without running it', () => {
     const { handlers, ran } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
 
     for (const each of handlers) {
-      const setup = outbox(defineTasks()({ mail: { internal: true, handler: each } }))
+      const setup = outbox(defineTasks()({ mail: { handler: each } }))
       const { id } = await setup.service.record({ ...base, kind: 'mail', key: '1' })
 
       await setup.service.cancel({ taskId: id, reason: 'x' })
@@ -1215,7 +1211,7 @@ describe('finding the hooks of a handler without running it', () => {
       new Handler(),
       markLazyHandler(async () => ({ default: Handler })),
     ]) {
-      const setup = outbox(defineTasks()({ mail: { internal: true, handler: each } }))
+      const setup = outbox(defineTasks()({ mail: { handler: each } }))
       const { id } = await setup.service.record({ ...base, kind: 'mail', key: '1' })
 
       await setup.service.cancel({ taskId: id, reason: 'x' })
@@ -1231,7 +1227,6 @@ describe('finding the hooks of a handler without running it', () => {
     const setup = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           // The test runner rewrites import().
           handler: () => import('./fixtures/lazy_handler.js'),
         },
@@ -1272,7 +1267,7 @@ describe('finding the hooks of a handler without running it', () => {
     const live = async (load: ReturnType<typeof withoutSource>) => {
       expect(Function.prototype.toString.call(load)).toContain('[native code]')
 
-      const setup = outbox(defineTasks()({ mail: { internal: true, handler: load } }))
+      const setup = outbox(defineTasks()({ mail: { handler: load } }))
       const { id } = await setup.service.record({ ...base, kind: 'mail', key: '1' })
 
       await setup.service.cancel({ taskId: id, reason: 'x' })

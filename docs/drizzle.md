@@ -4,7 +4,7 @@
 
 ## The schema
 
-`createOutboxSchema()` builds the four tables and the two enums. Export each of them, because drizzle-kit only creates what a schema file exports.
+`createOutboxSchema()` builds the five tables and the two enums. Export each of them, because drizzle-kit only creates what a schema file exports.
 
 ```ts
 // database/outbox_schema.ts
@@ -19,6 +19,7 @@ export const outboxSchema = createOutboxSchema({
     attempts: 'task_attempt',
     workers: 'task_worker',
     inbox: 'message_inbox',
+    switches: 'task_switch',
   },
   enumNames: { state: 'task_state', outcome: 'task_attempt_outcome' },
   idDefault: sql`uuidv7()`,
@@ -31,21 +32,28 @@ export const outboxSchema = createOutboxSchema({
   ],
 })
 
-export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttemptOutcomeEnum } =
-  outboxSchema
+export const {
+  tasks,
+  taskAttempts,
+  taskWorkers,
+  inbox,
+  switches,
+  taskStateEnum,
+  taskAttemptOutcomeEnum,
+} = outboxSchema
 ```
 
 Every option can be left out:
 
-| Option                                       | Default                                                               | What it does                                       |
-| -------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
-| `tableNames`                                 | `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox` | Names the tables. Index names start with them.     |
-| `enumNames`                                  | `outbox_task_state`, `outbox_task_attempt_outcome`                    | Names the enums.                                   |
-| `idDefault`                                  | `gen_random_uuid()`                                                   | Default of the ids. `uuidv7()` needs Postgres 18.  |
-| `extraTaskColumns`, `extraTaskIndexes`       | none                                                                  | Your own task columns and indexes.                 |
-| `extraAttemptColumns`, `extraAttemptIndexes` | none                                                                  | The same on attempts. The engine never fills them. |
-| `extraWorkerColumns`                         | none                                                                  | The same on workers.                               |
-| `actorColumnName`                            | `actorId`                                                             | Names the attempt column that holds the operator.  |
+| Option                                       | Default                                                                                | What it does                                       |
+| -------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `tableNames`                                 | `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox`, `outbox_switch` | Names the tables. Index names start with them.     |
+| `enumNames`                                  | `outbox_task_state`, `outbox_task_attempt_outcome`                                     | Names the enums.                                   |
+| `idDefault`                                  | `gen_random_uuid()`                                                                    | Default of the ids. `uuidv7()` needs Postgres 18.  |
+| `extraTaskColumns`, `extraTaskIndexes`       | none                                                                                   | Your own task columns and indexes.                 |
+| `extraAttemptColumns`, `extraAttemptIndexes` | none                                                                                   | The same on attempts. The engine never fills them. |
+| `extraWorkerColumns`                         | none                                                                                   | The same on workers.                               |
+| `actorColumnName`                            | `actorId`                                                                              | Names the attempt column that holds the operator.  |
 
 An extra column cannot take the name of an engine column. A column that is `notNull()` needs a default if any kind has a `clock`, because the worker records those tasks itself.
 
@@ -64,7 +72,7 @@ export const auditedSchema = createOutboxSchema({
 })
 ```
 
-`inbox` is only for [`OutboxInbox`](./inbox.md). Leave it out of the exports if you do not use it.
+`inbox` is only for [`OutboxInbox`](./inbox.md), and `switches` for `switches.database()`. Leave out of the exports the ones you do not use.
 
 If you already have such tables, see [Use an existing task table](./existing-schema.md).
 
@@ -101,6 +109,45 @@ declare module 'adonis-outbox' {
 `db` also takes a function, for an instance the container builds: `db: (app) => app.container.make(...)`.
 
 `conflictMergeColumns` lists the extra columns that a record merged into a live task may change, when it gives them a value. The others keep what the live task has.
+
+## Keep the switches in the database
+
+`switches.database()` keeps the [switches](./getting-started.md#hold-tasks-with-switches) in the `switches` table of the schema:
+
+```ts
+// config/outbox.ts
+import { defineConfig, drivers } from 'adonis-outbox'
+import type { InferOutboxConfig } from 'adonis-outbox'
+import { outboxSchema } from '#database/outbox_schema'
+import { db } from '#services/db'
+import { switches } from '#start/switches'
+import { tasks } from '#start/tasks'
+
+const outboxConfig = defineConfig({
+  driver: drivers.drizzle({ db, schema: outboxSchema }),
+  tasks,
+  switches: switches.database(),
+})
+
+export default outboxConfig
+
+declare module 'adonis-outbox' {
+  interface OutboxRegistry extends InferOutboxConfig<typeof outboxConfig> {}
+}
+```
+
+An app that has the outbox already adds `switches` to the exports of `database/outbox_schema.ts`, then runs `drizzle-kit generate` and `drizzle-kit migrate`. Run the migration before the workers that need it: without the table, the switches cannot be read, and every kind that has one is held.
+
+| Column              | What it holds                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `key`               | The switch, as `defineSwitches` names it. One that nobody touched has no row.         |
+| `enabled`           | What an operator said. Null once reset: the switch follows its default again.         |
+| `until`             | When it follows its default again by itself, or null.                                 |
+| `reason`, `actorId` | Why it was changed, and by whom.                                                      |
+| `updatedAt`         | When.                                                                                 |
+| `revision`          | Changes with each write. `ifRevision` compares it, so no operator overwrites another. |
+
+Change them with [`outboxSwitches` or Ace](./getting-started.md#turn-one-off) rather than with a query of yours: they also wake the workers. After a query, call `outboxSwitches.refresh()`.
 
 ## Use your columns
 
@@ -179,7 +226,7 @@ import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
 
 const registry = defineTasks()({
-  'cache.clear': { internal: true, handler: async () => taskDone() },
+  'cache.clear': { handler: async () => taskDone() },
 })
 
 const adapter = createDrizzleAdapter({ db, schema: outboxSchema })
@@ -196,6 +243,45 @@ process.once('SIGTERM', async () => {
   await worker.stop() // waits for the running handlers
   process.exit()
 })
+```
+
+With switches, give both the same `OutboxSwitches`. `createDrizzleSwitchStore` keeps them in the `switches` table:
+
+```ts
+import {
+  DEFAULT_OUTBOX_OPTIONS,
+  defineSwitches,
+  defineTasks,
+  OutboxService,
+  OutboxSwitches,
+  OutboxWorker,
+  SWITCHES_NOTIFY_PAYLOAD,
+  taskDone,
+} from 'adonis-outbox/core'
+import { createDrizzleAdapter, createDrizzleSwitchStore } from 'adonis-outbox/drizzle'
+import { outboxSchema } from '#database/outbox_schema'
+import { db } from '#services/db'
+
+const catalog = defineSwitches({ mailer: { description: 'Every e-mail' } })
+
+const registry = defineTasks(catalog)({
+  'mail.send': { switch: 'mailer', handler: async () => taskDone() },
+  'cache.clear': { switch: false, handler: async () => taskDone() },
+})
+
+const adapter = createDrizzleAdapter({ db, schema: outboxSchema })
+
+export const switches = new OutboxSwitches({
+  ...catalog,
+  registry,
+  store: createDrizzleSwitchStore({ db, schema: outboxSchema }),
+  // Wakes the workers that listen. The others notice at their next read.
+  notify: () =>
+    adapter.notify(DEFAULT_OUTBOX_OPTIONS.notifyChannel, undefined, SWITCHES_NOTIFY_PAYLOAD),
+})
+
+export const outbox = new OutboxService({ registry, adapter, switches })
+export const worker = new OutboxWorker({ registry, adapter, switches })
 ```
 
 `generateDrizzleOutboxSql(schema)` returns the statements that create the tables, for tests or for another migration tool.

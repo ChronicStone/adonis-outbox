@@ -107,14 +107,13 @@ describe(validateSchema, () => {
 
 describe('recording a payload', () => {
   const registry = defineTasks()({
-    'zod.send': { internal: true, payload: schemas.zod, handler: async () => taskDone() },
-    'vine.send': { internal: true, payload: schemas.vine, handler: async () => taskDone() },
+    'zod.send': { payload: schemas.zod, handler: async () => taskDone() },
+    'vine.send': { payload: schemas.vine, handler: async () => taskDone() },
     'free.send': {
-      internal: true,
       payload: unchecked<{ to: string }>(),
       handler: async () => taskDone(),
     },
-    'bare.send': { internal: true, handler: async () => taskDone() },
+    'bare.send': { handler: async () => taskDone() },
   })
 
   const base = { key: '1', createdBy: 'test' }
@@ -172,7 +171,7 @@ describe('recording a payload', () => {
   test('refuses a payload that is not an object', async () => {
     const { service } = outbox(
       defineTasks()({
-        list: { internal: true, payload: unchecked<string[]>(), handler: async () => taskDone() },
+        list: { payload: unchecked<string[]>(), handler: async () => taskDone() },
       }),
     )
 
@@ -185,12 +184,10 @@ describe('recording a payload', () => {
     const { adapter, service } = outbox(
       defineTasks()({
         strict: {
-          internal: true,
           payload: z.object({ at: z.date() }),
           handler: async () => taskDone(),
         },
         coerced: {
-          internal: true,
           payload: z.object({ at: z.coerce.date<Date>() }),
           handler: async () => taskDone(),
         },
@@ -211,12 +208,10 @@ describe('recording a payload', () => {
     const { adapter, service } = outbox(
       defineTasks()({
         cents: {
-          internal: true,
           payload: z.object({ amount: z.number().transform((euros) => euros * 100) }),
           handler: async () => taskDone(),
         },
         trimmed: {
-          internal: true,
           payload: z.object({ name: z.string().trim(), note: z.string().optional() }),
           handler: async () => taskDone(),
         },
@@ -255,7 +250,7 @@ describe('recording a payload', () => {
 
 test('stores a text that only looks like an escaped null byte', async () => {
   const { service, only } = outbox({
-    mail: defineTask({ internal: true, handler: async () => taskDone() }),
+    mail: defineTask({ handler: async () => taskDone() }),
   })
 
   const payload = { text: String.raw`C:\\u0000 and \ud800`, emoji: '😀' }
@@ -316,7 +311,6 @@ describe('running a task with schemas', () => {
 
       const { service, worker, only } = outbox({
         send: defineTask({
-          internal: true,
           payload,
           handler: async (task) => {
             seen.push(task.payload)
@@ -346,7 +340,6 @@ describe('running a task with schemas', () => {
 
     const { service, worker } = outbox({
       read: defineTask({
-        internal: true,
         payload: z.object({ at: z.coerce.date<Date>() }),
         handler: async (task) => {
           year = task.payload.at.getUTCFullYear()
@@ -376,12 +369,12 @@ describe('running a task with schemas', () => {
       return taskDone()
     }
 
-    const before = outbox({ send: defineTask({ internal: true, handler }) })
+    const before = outbox({ send: defineTask({ handler }) })
 
     await before.service.record({ kind: 'send', key: '1', createdBy: 'test', payload: { v: 1 } })
 
     const after = outbox(
-      { send: defineTask({ internal: true, payload: schemas.zod, handler }) },
+      { send: defineTask({ payload: schemas.zod, handler }) },
       { adapter: before.adapter },
     )
 
@@ -398,7 +391,6 @@ describe('running a task with schemas', () => {
   ])('stores the output of a %s result', async (_name, result) => {
     const { adapter, service, worker, only } = outbox({
       send: defineTask({
-        internal: true,
         result,
         handler: async () => taskDone({ sent: '2' }),
       }),
@@ -414,7 +406,6 @@ describe('running a task with schemas', () => {
   test('fails a task whose result is refused, so its work is not done twice', async () => {
     const { service, worker, only } = outbox({
       send: defineTask({
-        internal: true,
         result: z.object({ sent: z.number().min(1) }),
         handler: async () => taskDone({ sent: 0 }),
       }),
@@ -436,7 +427,7 @@ describe('running a task with schemas', () => {
     ['a null byte', { text: 'a\0b' }],
   ])('fails a task whose result holds %s, instead of leaving it running', async (_name, result) => {
     const { adapter, service, worker, only } = outbox({
-      send: defineTask({ internal: true, handler: async () => taskDone(result) }),
+      send: defineTask({ handler: async () => taskDone(result) }),
     })
 
     await service.record({ kind: 'send', key: '1', createdBy: 'test' })
@@ -449,7 +440,6 @@ describe('running a task with schemas', () => {
   test('retries a validation error the handler itself ran into', async () => {
     const { service, worker, only } = outbox({
       send: defineTask({
-        internal: true,
         handler: async () => {
           await validateSchema(schemas.zod, {}, context)
 

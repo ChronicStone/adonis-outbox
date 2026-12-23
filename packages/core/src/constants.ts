@@ -82,6 +82,9 @@ export const DELIVERY_RECIPIENT_STATUSES = {
 /** Marks a message that may have left: it is never sent again unless an operator resets it. */
 export const DELIVERY_UNCERTAIN = 'DELIVERY_UNCERTAIN'
 
+/** What a notification on `notifyChannel` carries when the switches changed, and not a task. */
+export const SWITCHES_NOTIFY_PAYLOAD = 'outbox:switches:v1'
+
 /** Payload markers that outlive a merged request. An application adds its own with an option. */
 export const DEFAULT_STICKY_PAYLOAD_KEYS = ['accepted', 'refused'] as const
 
@@ -109,8 +112,19 @@ export interface OutboxOptions {
   heartbeatMs: number
   /** Lease time that must be left for `fence()` to let a provider write through. */
   fenceMarginMs: number
-  /** How long a polling worker trusts the switches and the online lanes it last read. */
+  /**
+   * How long a polling worker trusts the switches and the online lanes it last read. With 0, it
+   * reads the switches again before each claim.
+   */
   switchCacheMs: number
+  /** A switch store that has not answered by then counts as unavailable. */
+  switchReadTimeoutMs: number
+  /**
+   * What a polling worker does with the kinds that have a switch while the switches cannot be read:
+   * `hold` keeps their tasks queued, `lastKnown` goes on with what it last read, and holds what it
+   * never read. A kind without a switch runs either way.
+   */
+  switchOnError: 'hold' | 'lastKnown'
   workerPresenceMs: number
   backlogSampleMs: number
   workerStaleMs: number
@@ -164,6 +178,8 @@ export const DEFAULT_OUTBOX_OPTIONS = {
   heartbeatMs: 30 * SECOND_MS,
   fenceMarginMs: 5 * SECOND_MS,
   switchCacheMs: 5 * SECOND_MS,
+  switchReadTimeoutMs: 2 * SECOND_MS,
+  switchOnError: 'hold',
   workerPresenceMs: 15 * SECOND_MS,
   backlogSampleMs: 30 * SECOND_MS,
   workerStaleMs: MINUTE_MS,

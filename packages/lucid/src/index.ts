@@ -34,12 +34,26 @@ export { createLucidInboxStore } from './inbox_store.js'
 
 export type { LucidInboxStoreOptions } from './inbox_store.js'
 
-export { createOutboxTables, dropOutboxTables } from './migrations.js'
+export {
+  createOutboxSwitchTable,
+  createOutboxTables,
+  dropOutboxSwitchTable,
+  dropOutboxTables,
+} from './migrations.js'
 
 export type { MigrationTarget, SchemaBuilderLike } from './migrations.js'
 
 export type { ColumnNaming, PropertyName } from './naming.js'
 
-export { generateOutboxSql } from './schema.js'
+export { generateOutboxSql, generateOutboxSwitchSql } from './schema.js'
 
-export type { LucidOutboxSchemaOptions, OutboxSql } from './schema.js'
+export type {
+  LucidOutboxSchemaOptions,
+  LucidSwitchTableOptions,
+  OutboxSql,
+  OutboxSwitchColumns,
+} from './schema.js'
+
+export { createLucidSwitchStore } from './switch_store.js'
+
+export type { LucidSwitchStoreOptions } from './switch_store.js'
