@@ -32,7 +32,7 @@
 
 adonis-outbox runs the background work of an AdonisJS app from the Postgres database it already uses. A task is a row, written in the same transaction as the invoice or the order it belongs to. If the transaction rolls back, the task was never recorded. If it commits, there is no second system the task can fail to reach. Payloads are checked before any SQL runs, with VineJS, Zod or any other Standard Schema v1 validator, and the kinds, payloads, results, transaction and your own columns are all typed from your config.
 
-Any number of workers claim tasks with `FOR UPDATE SKIP LOCKED`. Each claim has its own token and lease, so a worker that stalled cannot settle a task another one took over. A kind names the switch that can hold its queue while a provider is down, and a kind with a clock re-arms itself without cron. For e-mails and webhooks, `DeliveryRunner` marks each message before it leaves, so one whose answer was lost is never sent again by itself. For the ones you receive, `OutboxInbox` files each id in your transaction, so a webhook delivered twice is handled once.
+Any number of workers claim tasks with `FOR UPDATE SKIP LOCKED`. Each claim has its own token and lease, so a worker that stalled cannot settle a task another one took over. A kind can name a switch that holds its queue while a provider is down, and a kind with a clock re-arms itself without cron. For e-mails and webhooks, `DeliveryRunner` marks each message before it leaves, so one whose answer was lost is never sent again by itself. For the ones you receive, `OutboxInbox` files each id in your transaction, so a webhook delivered twice is handled once.
 
 ```sh
 node ace add adonis-outbox      # installs the package, then configures it
@@ -42,28 +42,23 @@ Or `bun add adonis-outbox`, then `node ace configure adonis-outbox`. Requires Ad
 
 ## Define your tasks
 
-Every kind names the switch that can hold it, or says `internal: true`. Leaving both out is a compile error.
-
 ```ts
 // start/tasks.ts
 import { defineTasks, lazyHandler } from 'adonis-outbox'
 import vine from '@vinejs/vine'
 import { z } from 'zod'
 
-export const tasks = defineTasks<'mailer'>()({
+export const tasks = defineTasks()({
   'invoice.send': {
-    switch: 'mailer',
     payload: vine.create({ invoiceId: vine.string().uuid() }),
     result: z.object({ messageId: z.string() }),
     handler: lazyHandler(() => import('#tasks/invoice/send')),
   },
   'site.build': {
-    internal: true,
     payload: z.object({ siteId: z.uuid() }),
     handler: lazyHandler(() => import('#tasks/site/build')),
   },
   'invoice.remind': {
-    switch: 'mailer',
     clock: { dailyAt: '09:00', timeZone: 'Europe/Paris' },
     handler: lazyHandler(() => import('#tasks/invoice/remind')),
   },
@@ -78,7 +73,6 @@ import { defineConfig, drivers } from 'adonis-outbox'
 import type { InferOutboxConfig } from 'adonis-outbox'
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
-import { features } from '#services/features'
 import env from '#start/env'
 import { tasks } from '#start/tasks'
 
@@ -86,8 +80,6 @@ const outboxConfig = defineConfig({
   // With Lucid: drivers.lucid({ listenUrl: env.get('DATABASE_URL') })
   driver: drivers.drizzle({ db, schema: outboxSchema, listenUrl: env.get('DATABASE_URL') }),
   tasks,
-  // Tasks whose switch is off stay queued until it is back on.
-  switches: { enabledKeys: () => features.enabledKeys() },
   lanes: { sites: { kinds: ['site.build'], concurrency: 1 } },
 })
 
@@ -99,7 +91,7 @@ declare module 'adonis-outbox' {
 }
 ```
 
-The schema creates four tables, and takes your own columns:
+The schema creates five tables, and takes your own columns:
 
 ```ts
 // database/outbox_schema.ts
@@ -112,13 +104,78 @@ export const outboxSchema = createOutboxSchema({
 })
 
 // drizzle-kit only creates what a schema file exports.
-export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttemptOutcomeEnum } =
-  outboxSchema
+export const {
+  tasks,
+  taskAttempts,
+  taskWorkers,
+  inbox,
+  switches,
+  taskStateEnum,
+  taskAttemptOutcomeEnum,
+} = outboxSchema
 ```
 
 It also runs on task tables you already have, with their names, enums and foreign keys: see [Use an existing task table](./docs/existing-schema.md).
 
 With a `listenUrl`, each worker holds one `LISTEN` connection, named `adonis-outbox-listen` in `pg_stat_activity`. `options.listenApplicationName` renames it.
+
+## Hold tasks while a provider is down
+
+A switch that is off keeps the tasks of its kinds in the queue, and they run once it is back on. The tasks above have none, so there is nothing to declare. Once `defineTasks` is given some, every kind names the one that can hold it, or says `switch: false`: leaving it out is a compile error.
+
+```ts
+// start/switches.ts
+import { defineSwitches } from 'adonis-outbox'
+
+export const switches = defineSwitches({
+  mailer: { description: 'Every e-mail' },
+  crm: { default: 'disabled' },
+})
+```
+
+```ts
+// start/tasks.ts
+export const tasks = defineTasks(switches)({
+  'invoice.send': { switch: 'mailer', handler: lazyHandler(() => import('#tasks/invoice/send')) },
+  'site.build': { switch: false, handler: lazyHandler(() => import('#tasks/site/build')) },
+})
+```
+
+```ts
+// config/outbox.ts
+const outboxConfig = defineConfig({ driver, tasks, switches: switches.database() })
+```
+
+`defineConfig` refuses tasks that name a switch its `switches` do not define.
+
+| Where the switches are kept              | Changed by                                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `switches.database()`                    | Operators, while the workers run. In the `outbox_switch` table of the driver's database.  |
+| `switches.env({ mailer: env.get(...) })` | The environment, with a restart. `{ requireAll: true }` refuses a switch without a value. |
+| `switches.static({ mailer: false })`     | The code.                                                                                 |
+| `switches.memory()`                      | This process only, for tests.                                                             |
+| `switches.custom(() => import('...'))`   | Your own store: a class the container builds, or a function that returns one.             |
+
+A custom store is read-only unless you add `{ writable: true }` after it, and then needs a `write` method. It must not import `adonis-outbox/service`, which waits for the store. See [Use an existing task table](./docs/existing-schema.md#keep-your-own-switches).
+
+```ts
+import { outboxSwitches } from 'adonis-outbox/service'
+
+await outboxSwitches.disable('mailer', {
+  reason: 'Provider outage',
+  actorId: user.id,
+  until: new Date(Date.now() + 2 * 3_600_000), // left out, until someone enables it
+})
+
+await outboxSwitches.enable('mailer', { reason: 'Provider is back', actorId: user.id })
+await outboxSwitches.reset('mailer', { reason: 'Incident is over' }) // back to its default
+
+console.log(await outboxSwitches.list()) // [{ key: 'mailer', state: 'enabled', kinds: ['invoice.send'], ... }, ...]
+```
+
+`enable`, `disable` and `reset` only exist where the switches can be written. When that depends on the environment, as with `app.inProduction ? switches.database() : switches.env({ ... })`, check `if (outboxSwitches.writable)` first. Each change runs the `onSwitchChanged` hook, emits `outbox:switch:changed` and wakes the workers.
+
+When the switches cannot be read, the kinds that have one are held, and the others go on. See [Hold tasks with switches](./docs/getting-started.md#hold-tasks-with-switches).
 
 ## Record a task in your transaction
 
@@ -166,7 +223,7 @@ export default class TaskOperations {
 }
 ```
 
-`OutboxWorker`, `OutboxFence`, `OutboxOverview` and `OutboxInbox` work the same way. A class written alone does not know your kinds: to record with it, write `OutboxService<RegisteredTasks, RegisteredTaskRow, RegisteredTx, RegisteredExtraInput>`, all from `adonis-outbox`.
+`OutboxWorker`, `OutboxFence`, `OutboxOverview`, `OutboxInbox` and `OutboxSwitches` work the same way. A class written alone does not know your kinds: to record with it, write `OutboxService<RegisteredTasks, RegisteredTaskRow, RegisteredTx, RegisteredExtraInput>`, all from `adonis-outbox`.
 
 ## Test what was recorded
 
@@ -275,9 +332,15 @@ node ace outbox:run                  # every kind
 node ace outbox:run --lane=sites     # only the kinds of that lane
 node ace outbox:status               # due, running, waiting, held and failed tasks per kind
 node ace outbox:reclaim              # take back tasks whose worker died, without waiting
+node ace outbox:switches             # each switch, its state and the kinds it holds
+node ace outbox:switch:disable mailer --reason="Provider outage" --for=2h
+node ace outbox:switch:enable mailer --reason="Provider is back"
+node ace outbox:switch:reset mailer --reason="Incident is over"   # back to its default
 ```
 
 Run as many as you like. A worker stops claiming on `SIGTERM`, finishes what it is running, then exits.
+
+The `outbox:switch:*` commands need switches that are writable and shared between processes, such as `switches.database()`.
 
 ## What a task goes through
 
@@ -295,7 +358,7 @@ A handler can run more than once, for example when a worker dies after its work 
 
 - One live task per kind and key, with later records merged into it
 - Batches, and a loop that records work nobody recorded (`recordMany`, `recordMissing`)
-- Switches that hold a kind's queue without dropping anything
+- [Switches](./docs/getting-started.md#hold-tasks-with-switches) that hold a kind's queue without dropping anything, changed from the code or with Ace
 - Standing clocks, at an interval or at a local time that follows daylight saving
 - `serialKey`, so two tasks on the same resource never run at once
 - [Worker lanes](./docs/worker-lanes.md), with failover while a dedicated worker is offline
@@ -307,17 +370,17 @@ A handler can run more than once, for example when a worker dies after its work 
 
 ## Entry points
 
-| Import                    | What it holds                                                                                                                              |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `adonis-outbox`           | `defineConfig`, `drivers`, `lazyHandler`, `OutboxRegistry`, `TaskHandlerOf`, `OutboxTaskOf`, `OutboxRecordInput`, and everything in `core` |
-| `adonis-outbox/core`      | The engine, without AdonisJS or a database library                                                                                         |
-| `adonis-outbox/constants` | States, outcomes, codes and default options. Imports nothing: safe in a browser                                                            |
-| `adonis-outbox/drizzle`   | `createOutboxSchema`, `createDrizzleAdapter`, `createDrizzleDeliveryStore`, `createDrizzleInboxStore`                                      |
-| `adonis-outbox/lucid`     | `createOutboxTables`, `createLucidAdapter`, `createLucidDeliveryStore`, `createLucidInboxStore`                                            |
-| `adonis-outbox/service`   | `outbox` (the default export), `outboxWorker`, `outboxFence`, `outboxOverview`, `outboxInbox`                                              |
-| `adonis-outbox/provider`  | The service provider, for `adonisrc.ts`                                                                                                    |
-| `adonis-outbox/commands`  | `outbox:run`, `outbox:status`, `outbox:reclaim`, `make:task`, for `adonisrc.ts`                                                            |
-| `adonis-outbox/otel`      | `OutboxInstrumentation`, for the OpenTelemetry SDK                                                                                         |
+| Import                    | What it holds                                                                                                                                                              |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `adonis-outbox`           | `defineConfig`, `defineSwitches`, `drivers`, `lazyHandler`, `OutboxRegistry`, `TaskHandlerOf`, `OutboxTaskOf`, `OutboxRecordInput`, and everything in `core`               |
+| `adonis-outbox/core`      | The engine, without AdonisJS or a database library                                                                                                                         |
+| `adonis-outbox/constants` | States, outcomes, codes and default options. Imports nothing: safe in a browser                                                                                            |
+| `adonis-outbox/drizzle`   | `createOutboxSchema`, `createDrizzleAdapter`, `createDrizzleDeliveryStore`, `createDrizzleInboxStore`, `createDrizzleSwitchStore`                                          |
+| `adonis-outbox/lucid`     | `createOutboxTables`, `createLucidAdapter`, `createLucidDeliveryStore`, `createLucidInboxStore`, `createLucidSwitchStore`                                                  |
+| `adonis-outbox/service`   | `outbox` (the default export), `outboxWorker`, `outboxFence`, `outboxOverview`, `outboxInbox`, `outboxSwitches`                                                            |
+| `adonis-outbox/provider`  | The service provider, for `adonisrc.ts`                                                                                                                                    |
+| `adonis-outbox/commands`  | `outbox:run`, `outbox:status`, `outbox:reclaim`, `outbox:switches`, `outbox:switch:disable`, `outbox:switch:enable`, `outbox:switch:reset`, `make:task`, for `adonisrc.ts` |
+| `adonis-outbox/otel`      | `OutboxInstrumentation`, for the OpenTelemetry SDK                                                                                                                         |
 
 They all come with `adonis-outbox`: there is nothing else to install. Without AdonisJS, import from `adonis-outbox/core` and `adonis-outbox/drizzle` or `adonis-outbox/lucid`.
 
@@ -343,6 +406,10 @@ They all come with `adonis-outbox`: there is nothing else to install. Without Ad
 | `outboxInbox.processInTransaction(tx, ...)` | You handle a message from outside, and write to Postgres.                             |
 | `outboxInbox.process(...)`                  | The same, when nothing is written to Postgres.                                        |
 | `outboxInbox.purge({ processedBefore })`    | Old message ids should be deleted. Give it a `clock` too.                             |
+| `outboxSwitches.disable(key, { reason })`   | A provider is down, and its tasks should wait.                                        |
+| `outboxSwitches.enable(key, { reason })`    | It is back, and the tasks it held should run.                                         |
+| `outboxSwitches.reset(key, { reason })`     | The switch should follow its default again.                                           |
+| `outboxSwitches.list()`                     | You show the switches, and what each one holds.                                       |
 | `outboxOverview.overview()`                 | You build a dashboard: counts, failures, clocks, history.                             |
 
 ## Contributing

@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { OutboxAdapter } from './adapter.js'
 import { assertClocks, assertWorkerOptions, resolveConfig, runAfterCommit } from './config.js'
 import type { OutboxConfig } from './config.js'
-import { TASK_ATTEMPT_OUTCOMES, TASK_ENGINE_CODES, TASK_STATES } from './constants.js'
+import {
+  SWITCHES_NOTIFY_PAYLOAD,
+  TASK_ATTEMPT_OUTCOMES,
+  TASK_ENGINE_CODES,
+  TASK_STATES,
+} from './constants.js'
 import { emitsEvents } from './emits_events.js'
 import {
   isUniqueViolation,
@@ -16,6 +21,8 @@ import { NotificationListener } from './listener.js'
 import { noop } from './noop.js'
 import { OutboxFence } from './outbox_fence.js'
 import { Outage } from './outage.js'
+import { switchStateAt } from './outbox_switches.js'
+import type { SwitchEffectiveState, SwitchStatus } from './outbox_switches.js'
 import { taskEventOutcome, taskFail, taskRetry } from './outcomes.js'
 import { overrideConfig } from './overrides.js'
 import type { OutboxWorkerOverrides } from './overrides.js'
@@ -25,6 +32,7 @@ import { nextClockRun } from './schedule.js'
 import { storedJson, validateSchema } from './schema.js'
 import { settleLostLease, settlementEvent, settleTask } from './settlement.js'
 import type { TaskSettlement } from './settlement.js'
+import { kindsBySwitch, switchKeyOf } from './switch_keys.js'
 import type { OutboxEvent, TelemetryAttributes } from './telemetry.js'
 import { taskExecuteChannel, taskReclaimChannel, taskSettleChannel } from './tracing.js'
 import type { TaskExecuteMessage, TaskReclaimMessage, TaskSettleMessage } from './tracing.js'
@@ -80,6 +88,19 @@ type WorkerState = 'idle' | 'running' | 'stopped'
 
 /** How far a run got: reading its payload, in its handler, or checking its result. */
 type RunStage = 'payload' | 'handler' | 'result'
+
+const isRead = (status: SwitchStatus) => status.state !== 'unavailable'
+
+/** What a worker knows of the switches of its registry. */
+interface SwitchReading {
+  /** What it goes by. A switch that could not be read is there too, as `switchOnError` says. */
+  states: ReadonlyMap<string, SwitchEffectiveState>
+  /** Those that could not be read. */
+  unread: ReadonlySet<string>
+  error: OutboxError | null
+  /** When it must be read again, by the clock of this process. */
+  expiresAt: number
+}
 
 /** How often a claim is tried when another worker takes the serial key first. */
 const CLAIM_ATTEMPTS = 3
@@ -253,12 +274,23 @@ export class OutboxWorker<
   private readonly listener: NotificationListener | null
   private readonly samplesBacklog: boolean
   private readonly pollOutage: Outage
+  private readonly switchOutage: Outage
+  /** Every switch the registry names. */
+  private readonly switchKeys: readonly string[]
+  /** Aborted by `stop()`, so a store that hangs does not hold it. */
+  private readonly stopping = new AbortController()
   /** The tasks whose run failed to settle and whose event says so. */
   private readonly reportedRuns = new WeakSet<TTask>()
 
   private readonly active = new Set<Promise<void>>()
   private readonly laneCache = new Map<string, { online: boolean; readAt: number }>()
-  private switchCache: { enabled: Set<string>; readAt: number } | null = null
+  private switchCache: SwitchReading | null = null
+  /** The read of the switches under way, which the callers that accept a cached one share. */
+  private switchRead: Promise<SwitchReading> | null = null
+  /** Goes up when the switches change or are read again. An older read is then not kept. */
+  private switchGeneration = 0
+  /** What each switch said when it was last read, for `switchOnError: 'lastKnown'`. */
+  private readonly lastKnown = new Map<string, SwitchStatus>()
   private concurrency: number
   private lanes: readonly string[] = []
   private deferrals: readonly LaneDeferral[] = []
@@ -300,13 +332,27 @@ export class OutboxWorker<
       fields: { workerId: this.workerId },
       recovered: 'Every step of the worker works again.',
     })
+    this.switchKeys = [...kindsBySwitch(this.registry).keys()]
+    this.switchOutage = new Outage({
+      telemetry: this.config.telemetry,
+      operation: 'tasks.switches',
+      level: 'error',
+      fields: { workerId: this.workerId },
+      recovered: 'The switches can be read again.',
+    })
     this.listener = getListenUrl
       ? new NotificationListener({
           url: getListenUrl,
           options: this.config.options,
           telemetry: this.config.telemetry,
           workerId: this.workerId,
-          onNotify: () => this.wakeUp(),
+          onNotify: (payload) => {
+            if (payload === SWITCHES_NOTIFY_PAYLOAD) {
+              this.forgetSwitches()
+            }
+
+            this.wakeUp()
+          },
         })
       : null
   }
@@ -373,6 +419,7 @@ export class OutboxWorker<
   /** Leaves the list of workers and stops claiming, then waits for the running handlers. */
   async stop(): Promise<void> {
     this.state = 'stopped'
+    this.stopping.abort(new Error('The worker stopped.'))
     this.wakeUp()
 
     // First, so the workers that defer to this one stop leaving it tasks it will not claim.
@@ -424,8 +471,12 @@ export class OutboxWorker<
 
   /**
    * Claims and runs due tasks, one after the other, and returns how many. Reads the switches and
-   * the online lanes afresh. With `background`, runs them side by side without waiting for them
-   * and trusts what it read a few seconds ago, as the polling loop does.
+   * the online lanes afresh, and throws `E_SWITCH_UNAVAILABLE` when a switch it needs cannot be
+   * read. With `background`, runs them side by side without waiting for them and trusts what it
+   * read a few seconds ago, as the polling loop does.
+   *
+   * The switches are checked again before each claim, so one turned off stops the tasks left as soon
+   * as `switchCacheMs` allows.
    */
   async processDue(
     options: {
@@ -436,12 +487,11 @@ export class OutboxWorker<
       deferWhenOnline?: readonly LaneDeferral[]
     } = {},
   ): Promise<number> {
-    const fresh = !options.background
-    const enabled = await this.enabledKinds(this.select(options.kinds), { fresh })
+    const direct = !options.background
 
-    const kinds = await this.withoutDeferred(enabled, {
+    const candidates = await this.withoutDeferred(this.select(options.kinds), {
       deferrals: options.deferWhenOnline ?? this.deferrals,
-      fresh,
+      fresh: direct,
     })
 
     const limit = options.limit ?? 100
@@ -453,7 +503,15 @@ export class OutboxWorker<
         break
       }
 
-      const task = await this.claim({ kinds, now: options.now ?? new Date() })
+      const now = options.now ?? new Date()
+
+      const kinds = await this.enabledKinds(candidates, {
+        fresh: direct && processed === 0,
+        throwOnError: direct,
+        now,
+      })
+
+      const task = await this.claim({ kinds, now })
 
       if (!task) {
         break
@@ -631,17 +689,24 @@ export class OutboxWorker<
 
     const now = new Date()
 
-    const [rows, enabled] = await Promise.all([
+    const [rows, switches] = await Promise.all([
       this.adapter.countByKind({ now }),
-      this.config.switchProvider.enabledKeys(),
+      this.readSwitches({ fresh: false, now }),
     ])
+
+    // `stop()` cut the read short: every kind would look held.
+    if (this.stopping.signal.aborted) {
+      return
+    }
+
+    await this.reportSwitches(switches)
 
     this.config.telemetry.reportBacklog(
       taskBacklogPoints(
         summarizeKinds({
           rows,
           registry: this.registry,
-          enabled,
+          switchStates: switches.states,
           failures: [],
           lastRuns: [],
           now,
@@ -766,21 +831,143 @@ export class OutboxWorker<
     }
   }
 
-  private async enabledKinds(kinds: string[], options: { fresh: boolean }) {
-    if (options.fresh || !this.switchCache || this.isStale(this.switchCache)) {
-      this.switchCache = {
-        enabled: await this.config.switchProvider.enabledKeys(),
-        readAt: Date.now(),
+  /**
+   * Leaves out the kinds whose switch is off. A kind without a switch always stays, whatever happens
+   * to the switches. With `throwOnError`, throws when one of the kinds has a switch that cannot be
+   * read, instead of reporting it and going by `switchOnError`.
+   */
+  private async enabledKinds(
+    kinds: string[],
+    options: { fresh: boolean; throwOnError: boolean; now: Date },
+  ) {
+    const keys = kinds.flatMap((kind) => switchKeyOf(this.registry[kind]) ?? [])
+
+    if (keys.length === 0) {
+      return kinds
+    }
+
+    const reading = await this.readSwitches(options)
+
+    if (this.stopping.signal.aborted) {
+      return []
+    }
+
+    if (options.throwOnError && reading.error && keys.some((key) => reading.unread.has(key))) {
+      throw reading.error
+    }
+
+    if (!options.throwOnError) {
+      await this.reportSwitches(reading)
+    }
+
+    return kinds.filter((kind) => {
+      const key = switchKeyOf(this.registry[kind])
+
+      return key === null || reading.states.get(key) === 'enabled'
+    })
+  }
+
+  /** What the switches say, from the cache unless `fresh`. Never throws. */
+  private async readSwitches(options: { fresh: boolean; now: Date }): Promise<SwitchReading> {
+    if (!options.fresh) {
+      if (this.switchCache && Date.now() < this.switchCache.expiresAt) {
+        return this.switchCache
+      }
+
+      // With no cache, a read that started before this call is already too old.
+      if (this.switchRead && this.config.options.switchCacheMs > 0) {
+        return await this.switchRead
       }
     }
 
-    const { enabled } = this.switchCache
+    this.forgetSwitches()
 
-    return kinds.filter((kind) => {
-      const key = this.registry[kind]?.switch
+    const read = this.readSwitchStore({ generation: this.switchGeneration, now: options.now })
 
-      return key === undefined || enabled.has(key)
+    this.switchRead = read
+
+    try {
+      return await read
+    } finally {
+      if (this.switchRead === read) {
+        this.switchRead = null
+      }
+    }
+  }
+
+  private async readSwitchStore(input: { generation: number; now: Date }): Promise<SwitchReading> {
+    const { generation, now } = input
+    const { switches, options } = this.config
+    const startedAt = Date.now()
+
+    const { statuses, error } =
+      switches && this.switchKeys.length > 0
+        ? await switches.resolveSnapshot({
+            keys: this.switchKeys,
+            now,
+            signal: this.stopping.signal,
+          })
+        : { statuses: [], error: null }
+
+    const isCurrent = generation === this.switchGeneration
+
+    const used = statuses.map((status) =>
+      isRead(status) || options.switchOnError === 'hold'
+        ? status
+        : (this.lastKnown.get(status.key) ?? status),
+    )
+
+    // A timed override that ends is read again then, and not once the cache is over.
+    const ends = used.flatMap(({ until }) =>
+      until !== null && until > now ? [startedAt + until.getTime() - now.getTime()] : [],
+    )
+
+    // A failure is remembered whatever `switchCacheMs` says: a store that hangs would otherwise
+    // delay every claim of the kinds that do not need it.
+    const cacheMs = error
+      ? Math.max(options.switchCacheMs, options.switchReadTimeoutMs)
+      : options.switchCacheMs
+
+    const reading: SwitchReading = {
+      states: new Map(used.map((status) => [status.key, switchStateAt(status, now)])),
+      unread: new Set(statuses.filter((status) => !isRead(status)).map(({ key }) => key)),
+      error,
+      expiresAt: Math.min(Date.now() + cacheMs, ...ends),
+    }
+
+    if (isCurrent) {
+      this.switchCache = reading
+
+      for (const status of statuses.filter(isRead)) {
+        this.lastKnown.set(status.key, status)
+      }
+    }
+
+    return reading
+  }
+
+  /** Tells once that the switches cannot be read, then once that they can again. */
+  private async reportSwitches({ error }: SwitchReading) {
+    if (!error) {
+      await this.switchOutage.end()
+
+      return
+    }
+
+    await this.switchOutage.start({
+      error,
+      message:
+        this.config.options.switchOnError === 'lastKnown'
+          ? 'Some switches cannot be read, so the worker goes by what they last said.'
+          : 'Some switches cannot be read, so the tasks of their kinds stay queued.',
     })
+  }
+
+  /** Makes the next claim read the switches again, whatever is being read now. */
+  private forgetSwitches() {
+    this.switchGeneration += 1
+    this.switchCache = null
+    this.switchRead = null
   }
 
   /** Leaves out the kinds of every lane another worker is online for. */

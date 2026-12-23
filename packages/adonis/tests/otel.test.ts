@@ -1,8 +1,10 @@
 import {
   createMemoryAdapter,
+  createMemorySwitchStore,
   defineTasks,
   deliveryRunChannel,
   OutboxService,
+  OutboxSwitches,
   OutboxWorker,
   taskAgain,
   taskDone,
@@ -20,7 +22,7 @@ import { createTracer, TestContextManager } from './otel_support.js'
 const base = { kind: 'job', key: 'a', createdBy: 'test' }
 
 const setup = (run: TaskHandlerFunction<any>) => {
-  const tasks: AnyTaskRegistry = defineTasks()({ job: { internal: true, handler: run } })
+  const tasks: AnyTaskRegistry = defineTasks()({ job: { handler: run } })
   const adapter = createMemoryAdapter()
 
   const config = {
@@ -222,6 +224,61 @@ describe('spans', () => {
       },
     ])
     expect(spans[0]?.attributes).not.toHaveProperty('delivery.detail')
+  })
+})
+
+describe('outbox.switch.change', () => {
+  const change = { reason: 'the bank of Ada is down', actorId: 'ada' }
+
+  test('says which switch, by whom, and what it became', async () => {
+    const { spans } = setup(async () => taskDone())
+
+    const switches = new OutboxSwitches({
+      definitions: { mailer: { default: 'disabled' } },
+      store: createMemorySwitchStore(),
+    })
+
+    await switches.enable('mailer', change)
+    await switches.reset('mailer', { reason: 'over' })
+
+    expect(spans).toMatchObject([
+      {
+        name: 'outbox.switch.change',
+        attributes: {
+          'switch.key': 'mailer',
+          'switch.action': 'enable',
+          'switch.actor_id': 'ada',
+          'switch.state': 'enabled',
+        },
+        status: SpanStatusCode.UNSET,
+        ended: 1,
+      },
+      {
+        attributes: {
+          'switch.action': 'reset',
+          'switch.actor_id': undefined,
+          'switch.state': 'disabled',
+        },
+        ended: 1,
+      },
+    ])
+    // A reason is free text, which may name a customer.
+    expect(JSON.stringify(spans)).not.toContain(change.reason)
+  })
+
+  test('fails with the store, and has no state', async () => {
+    const { spans } = setup(async () => taskDone())
+    const store = createMemorySwitchStore()
+    const switches = new OutboxSwitches({ definitions: { mailer: {} }, store })
+
+    vi.spyOn(store, 'write').mockRejectedValue(new Error('no database'))
+
+    await expect(switches.disable('mailer', change)).rejects.toThrow('no database')
+
+    expect(spans).toMatchObject([
+      { status: SpanStatusCode.ERROR, exceptions: ['no database'], ended: 1 },
+    ])
+    expect(spans[0]?.attributes).not.toHaveProperty('switch.state')
   })
 })
 

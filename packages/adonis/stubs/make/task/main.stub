@@ -12,7 +12,6 @@ import type { OutboxTaskOf, TaskHandlerOf, TaskRunContext } from 'adonis-outbox'
  * Register it in start/tasks.ts:
  *
  *   '{{ taskKind }}': {
- *     internal: true,
  *     handler: lazyHandler(() => import('#tasks/{{ taskPath }}')),
  *   },
  */

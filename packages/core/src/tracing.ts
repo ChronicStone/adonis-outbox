@@ -1,5 +1,6 @@
 import diagnosticsChannel from 'node:diagnostics_channel'
 import type { JsonRecord } from './json.js'
+import type { SwitchChangeAction, SwitchStatus } from './outbox_switches.js'
 import type { TaskSettlement } from './settlement.js'
 import type { OutboxTask, RecordedTask, TaskOutcome, TaskRecordInput } from './types.js'
 
@@ -49,6 +50,15 @@ export interface InboxProcessMessage {
   duplicate?: boolean
 }
 
+export interface SwitchChangeMessage {
+  key: string
+  action: SwitchChangeAction
+  actorId: string | null
+  reason: string
+  /** Set once stored: the switch as it is from now on. */
+  status?: SwitchStatus
+}
+
 /**
  * Tracing channels of `node:diagnostics_channel`. Each one publishes `start`, `end`, `asyncStart`,
  * `asyncEnd` and `error` around its operation, and costs nothing without a subscriber:
@@ -79,4 +89,8 @@ export const deliveryRunChannel = diagnosticsChannel.tracingChannel<DeliveryRunM
 
 export const inboxProcessChannel = diagnosticsChannel.tracingChannel<InboxProcessMessage>(
   'adonis_outbox.inbox.process',
+)
+
+export const switchChangeChannel = diagnosticsChannel.tracingChannel<SwitchChangeMessage>(
+  'adonis_outbox.switch.change',
 )

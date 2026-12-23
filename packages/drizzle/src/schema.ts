@@ -106,6 +106,17 @@ const inboxColumns = () => ({
   processedAt: timestamptz().notNull().defaultNow(),
 })
 
+const switchColumns = () => ({
+  key: text().primaryKey(),
+  /** Null once reset: the switch follows its declared default again. */
+  enabled: boolean(),
+  until: timestamptz(),
+  reason: text().notNull(),
+  actorId: text(),
+  updatedAt: timestamptz().notNull().defaultNow(),
+  revision: uuid().notNull().defaultRandom(),
+})
+
 type CoreTaskColumns = ReturnType<typeof taskColumns>
 
 type CoreAttemptColumns = ReturnType<typeof attemptColumns>
@@ -113,6 +124,8 @@ type CoreAttemptColumns = ReturnType<typeof attemptColumns>
 type CoreWorkerColumns = ReturnType<typeof workerColumns>
 
 type InboxColumns = ReturnType<typeof inboxColumns>
+
+type SwitchColumns = ReturnType<typeof switchColumns>
 
 type ActorColumn = ReturnType<typeof actorColumn>
 
@@ -141,6 +154,9 @@ export type OutboxTable<
 /** The messages each consumer of `OutboxInbox` has processed. */
 export type OutboxInboxTable<TName extends string = string> = OutboxTable<TName, InboxColumns>
 
+/** What operators last said of each switch of `OutboxSwitches`. */
+export type OutboxSwitchTable<TName extends string = string> = OutboxTable<TName, SwitchColumns>
+
 /** What the adapter needs from a schema, whatever columns the application added to it. */
 export interface OutboxSchema {
   readonly tasks: OutboxTable<string, CoreTaskColumns>
@@ -148,6 +164,8 @@ export interface OutboxSchema {
   readonly taskWorkers: OutboxTable<string, CoreWorkerColumns>
   /** Only `createDrizzleInboxStore` reads it: the adapter runs on a schema without it. */
   readonly inbox?: OutboxInboxTable
+  /** Only `createDrizzleSwitchStore` reads it: the adapter runs on a schema without it. */
+  readonly switches?: OutboxSwitchTable
   readonly taskStateEnum: OutboxTaskStateEnum
   readonly taskAttemptOutcomeEnum: OutboxAttemptOutcomeEnum
   /** The column of `taskAttempts` that names the operator. */
@@ -164,11 +182,13 @@ export interface ExtendedOutboxSchema<
   TExtraAttempt extends OutboxColumnBuilders,
   TExtraWorker extends OutboxColumnBuilders,
   TInbox extends string = 'outbox_inbox',
+  TSwitches extends string = 'outbox_switch',
 > extends Pick<OutboxSchema, 'taskAttemptOutcomeEnum' | 'taskStateEnum'> {
   readonly tasks: OutboxTable<TTasks, CoreTaskColumns & TExtraTask>
   readonly taskAttempts: OutboxTable<TAttempts, AttemptColumns<TActorColumn, TExtraAttempt>>
   readonly taskWorkers: OutboxTable<TWorkers, CoreWorkerColumns & TExtraWorker>
   readonly inbox: OutboxInboxTable<TInbox>
+  readonly switches: OutboxSwitchTable<TSwitches>
   readonly actorColumn: TActorColumn
 }
 
@@ -185,9 +205,16 @@ export interface OutboxSchemaOptions<
   TExtraAttempt extends OutboxColumnBuilders = NoColumns,
   TExtraWorker extends OutboxColumnBuilders = NoColumns,
   TInbox extends string = 'outbox_inbox',
+  TSwitches extends string = 'outbox_switch',
 > {
   /** Index names start with the name of their table. */
-  tableNames?: { tasks?: TTasks; attempts?: TAttempts; workers?: TWorkers; inbox?: TInbox }
+  tableNames?: {
+    tasks?: TTasks
+    attempts?: TAttempts
+    workers?: TWorkers
+    inbox?: TInbox
+    switches?: TSwitches
+  }
   enumNames?: { state?: string; outcome?: string }
   /** Default of the task and attempt ids. Defaults to `gen_random_uuid()`. */
   idDefault?: SQL
@@ -229,6 +256,7 @@ type CreateOutboxSchema = <
   TExtraAttempt extends OutboxColumnBuilders = NoColumns,
   TExtraWorker extends OutboxColumnBuilders = NoColumns,
   const TInbox extends string = 'outbox_inbox',
+  const TSwitches extends string = 'outbox_switch',
 >(
   options?: OutboxSchemaOptions<
     TTasks,
@@ -238,7 +266,8 @@ type CreateOutboxSchema = <
     TExtraTask,
     TExtraAttempt,
     TExtraWorker,
-    TInbox
+    TInbox,
+    TSwitches
   >,
 ) => ExtendedOutboxSchema<
   // Only the options say what a schema holds, never the place it is given to.
@@ -249,12 +278,19 @@ type CreateOutboxSchema = <
   NoInfer<TExtraTask>,
   NoInfer<TExtraAttempt>,
   NoInfer<TExtraWorker>,
-  NoInfer<TInbox>
+  NoInfer<TInbox>,
+  NoInfer<TSwitches>
 >
 
 /** The options without the types of the application's columns. */
 interface AnyOutboxSchemaOptions {
-  tableNames?: { tasks?: string; attempts?: string; workers?: string; inbox?: string }
+  tableNames?: {
+    tasks?: string
+    attempts?: string
+    workers?: string
+    inbox?: string
+    switches?: string
+  }
   enumNames?: { state?: string; outcome?: string }
   idDefault?: SQL
   actorColumnName?: string
@@ -278,13 +314,14 @@ interface AnyOutboxSchemaOptions {
  *   taskAttempts,
  *   taskWorkers,
  *   inbox,
+ *   switches,
  *   taskStateEnum,
  *   taskAttemptOutcomeEnum,
  * } = outboxSchema
  * ```
  *
- * `inbox` is only for `OutboxInbox`. An application that does not use it can leave it out: its table
- * is then never created, and nothing misses it.
+ * `inbox` is only for `OutboxInbox`, and `switches` for `createDrizzleSwitchStore`. An application
+ * that does not use one can leave it out: its table is then never created, and nothing misses it.
  */
 // TypeScript cannot follow the spread of a generic column map, so `CreateOutboxSchema` restates what
 // the options say and the body is checked against `OutboxSchema`.
@@ -295,6 +332,7 @@ export const createOutboxSchema: CreateOutboxSchema = (
   const attemptsName = options.tableNames?.attempts ?? 'outbox_task_attempt'
   const workersName = options.tableNames?.workers ?? 'outbox_worker'
   const inboxName = options.tableNames?.inbox ?? 'outbox_inbox'
+  const switchesName = options.tableNames?.switches ?? 'outbox_switch'
   const actorColumnName = options.actorColumnName ?? 'actorId'
   const idDefault = options.idDefault ?? sql`gen_random_uuid()`
   const taskStateEnum = pgEnum(options.enumNames?.state ?? 'outbox_task_state', TASK_STATES)
@@ -362,11 +400,14 @@ export const createOutboxSchema: CreateOutboxSchema = (
     index(`${inboxName}_processed_idx`).on(table.processedAt),
   ])
 
+  const switches = pgTable(switchesName, switchColumns())
+
   return {
     tasks,
     taskAttempts,
     taskWorkers,
     inbox,
+    switches,
     taskStateEnum,
     taskAttemptOutcomeEnum,
     actorColumn: actorColumnName,

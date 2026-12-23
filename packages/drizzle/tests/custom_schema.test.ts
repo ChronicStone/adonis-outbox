@@ -157,9 +157,8 @@ const { adapter, attempts, only, outbox, rows } = useOutbox(database, {
 
 const { db } = database
 
-const registry = defineTasks<'mailer', TestTx, InferOutboxExtraColumns<typeof schema>>()({
+const registry = defineTasks<never, TestTx, InferOutboxExtraColumns<typeof schema>>()({
   'invoices.send': {
-    internal: true,
     payload: unchecked<{ to: string }>(),
     handler: async (task) => {
       expectTypeOf(task.payload.to).toEqualTypeOf<string>()

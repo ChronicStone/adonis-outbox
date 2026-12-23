@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import {
+  createMemorySwitchStore,
   DEFAULT_RETRY_LADDER_MS,
+  defineSwitches,
   defineTasks,
   isUniqueViolation,
+  OutboxSwitches,
   taskAgain,
   taskDone,
   taskFail,
@@ -26,7 +29,7 @@ const database = useDatabase({ schema })
 
 const { adapter, attempts, change, only, outbox, rows, steal } = useOutbox(database, { schema })
 
-const mail = (handler: TaskHandlerFunction) => defineTasks()({ mail: { internal: true, handler } })
+const mail = (handler: TaskHandlerFunction) => defineTasks()({ mail: { handler } })
 
 const claim = (input: Partial<Parameters<typeof adapter.claimTask>[0]> = {}) =>
   adapter.claimTask({
@@ -104,8 +107,8 @@ describe('running a task', () => {
 
     const { service, worker } = outbox(
       defineTasks()({
-        mail: { internal: true, handler },
-        sms: { internal: true, handler },
+        mail: { handler },
+        sms: { handler },
       }),
     )
 
@@ -225,9 +228,9 @@ describe('running a task', () => {
 
     const { service, worker } = outbox(
       defineTasks()({
-        skip: { internal: true, handler: async () => outcomes.skip },
-        fail: { internal: true, handler: async () => outcomes.fail },
-        again: { internal: true, handler: async () => outcomes.again },
+        skip: { handler: async () => outcomes.skip },
+        fail: { handler: async () => outcomes.fail },
+        again: { handler: async () => outcomes.again },
       }),
     )
 
@@ -308,11 +311,12 @@ test('takes lost tasks back batch after batch', async () => {
 
 describe('switches', () => {
   test('hold a kind while it is off, and let it go once on', async () => {
-    const enabled = new Set<string>()
+    const catalog = defineSwitches({ mailer: { default: 'disabled' } })
+    const switches = new OutboxSwitches({ ...catalog, store: createMemorySwitchStore() })
 
     const { overview, service, worker } = outbox(
-      defineTasks<'mailer'>()({ mail: { switch: 'mailer', handler: async () => taskDone() } }),
-      { switchProvider: { enabledKeys: async () => new Set(enabled) } },
+      defineTasks(catalog)({ mail: { switch: 'mailer', handler: async () => taskDone() } }),
+      { switches },
     )
 
     await service.record({ ...by, kind: 'mail', key: '1' })
@@ -321,7 +325,7 @@ describe('switches', () => {
     await expect(only()).resolves.toMatchObject({ state: 'QUEUED', runs: 0 })
     await expect(overview.overview()).resolves.toMatchObject({ totals: { held: 1, queued: 0 } })
 
-    enabled.add('mailer')
+    await switches.enable('mailer', { reason: 'The provider is back.' })
 
     await expect(worker.processDue()).resolves.toBe(1)
     await expect(only()).resolves.toMatchObject({ state: 'DONE' })
@@ -602,12 +606,11 @@ describe('serial keys', () => {
 describe('clocks', () => {
   const registry = defineTasks()({
     sync: {
-      internal: true,
       clock: { every: HOUR_MS },
       serialKey: 'crm',
       handler: async () => taskDone(),
     },
-    mail: { internal: true, handler: async () => taskDone() },
+    mail: { handler: async () => taskDone() },
   })
 
   test('arm one standing task for each clocked kind, however many workers start', async () => {
@@ -679,7 +682,6 @@ describe('lost leases', () => {
     const { service, worker } = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           handler: {
             run: async () => taskDone(),
             abandon: async (task) => {
@@ -687,7 +689,7 @@ describe('lost leases', () => {
             },
           },
         },
-        sync: { internal: true, clock: { every: HOUR_MS }, handler: async () => taskDone() },
+        sync: { clock: { every: HOUR_MS }, handler: async () => taskDone() },
       }),
       {
         hooks: {

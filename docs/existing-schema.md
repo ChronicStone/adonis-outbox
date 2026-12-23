@@ -63,7 +63,7 @@ export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutco
   outboxSchema
 ```
 
-- `inbox`, the table of [`OutboxInbox`](./inbox.md), is left out of the exports here, so drizzle-kit does not create it. Nothing else needs it. Export it the day you use the inbox.
+- `inbox`, the table of [`OutboxInbox`](./inbox.md), and `switches`, the one of `switches.database()`, are left out of the exports here, so drizzle-kit does not create them. Nothing else needs them. Export each the day you use it.
 - `idDefault` keeps your ids as they are. `uuidv7()` is built into Postgres 18.
 - `actorColumnName` names the column of the operator, and `extraAttemptColumns` gives it its foreign key. The adapter also has an `actorColumn` option, for a schema you cannot change. It leaves a default `actorId` column in the Drizzle table, which drizzle-kit would then want to create.
 - Index names start with the name of their table: `task_due_idx`, `task_live_key_unique`. Rename an index of yours that does the same job instead of keeping both.
@@ -99,7 +99,19 @@ An old builder then counts as online for the new workers that defer to the `buil
 
 Old workers do not mind the new column, so this migration can ship ahead of the rest. If you have no such flag, only the first statement applies.
 
-## 4. Declare the tasks
+## 4. Declare the switches and the tasks
+
+If feature flags of yours already stop some kinds of work, declare them as switches, under the same names:
+
+```ts
+// start/switches.ts
+import { defineSwitches } from 'adonis-outbox'
+
+export const switches = defineSwitches({
+  mailer: { description: 'Every e-mail' },
+  builds: { description: 'Every site build' },
+})
+```
 
 ```ts
 // start/tasks.ts
@@ -107,14 +119,13 @@ import { defineTasks, lazyHandler, unchecked } from 'adonis-outbox'
 import type { InferDrizzleTransaction, InferOutboxExtraColumns } from 'adonis-outbox/drizzle'
 import type { outboxSchema } from '#database/outbox_schema'
 import type { db } from '#services/db'
-
-type Switch = 'mailer' | 'builds'
+import { switches } from '#start/switches'
 
 export const tasks = defineTasks<
-  Switch,
+  typeof switches,
   InferDrizzleTransaction<typeof db>,
   InferOutboxExtraColumns<typeof outboxSchema>
->()({
+>(switches)({
   'invoice.send': {
     switch: 'mailer',
     payload: unchecked<{ invoiceId: string }>(),
@@ -126,7 +137,8 @@ export const tasks = defineTasks<
     handler: lazyHandler(() => import('#tasks/site/publish')),
   },
   'search.index': {
-    internal: true,
+    // Nothing holds it.
+    switch: false,
     // One at a time, unless a record says otherwise.
     serialKey: 'search',
     payload: unchecked<{ siteId: string }>(),
@@ -135,6 +147,7 @@ export const tasks = defineTasks<
 })
 ```
 
+- Without feature flags, leave the switches out: `defineTasks<never, Transaction, Columns>()`, and no `switch` on any kind.
 - `unchecked<T>()` types a payload without checking it, so the rows already in the queue keep running. Replace it with a real schema once the queue only holds payloads that match.
 - `InferOutboxExtraColumns` gives your own columns to handlers written in the registry.
 - `lazyHandler` lets a handler class be typed from this registry, with `TaskHandlerOf<'invoice.send'>`. It also marks the function as a loader. Without the mark, the engine reads the source of the function: it recognises a bare `() => import(...)`, and what Vite, Bun, esbuild, TypeScript, Babel and SWC make of one. A build that drops sources, such as `bun build --compile --aot --no-compile-function-source`, leaves nothing to read, and the `requeue` and `abandon` of an unmarked loader are then skipped until the process has run it once.
@@ -144,11 +157,11 @@ export const tasks = defineTasks<
 ```ts
 // config/outbox.ts
 import { defineConfig, drivers } from 'adonis-outbox'
-import type { InferOutboxConfig, SwitchProvider } from 'adonis-outbox'
+import type { InferOutboxConfig } from 'adonis-outbox'
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
-import FeatureFlags from '#services/feature_flags'
 import env from '#start/env'
+import { switches } from '#start/switches'
 import { tasks } from '#start/tasks'
 
 const outboxConfig = defineConfig({
@@ -159,11 +172,7 @@ const outboxConfig = defineConfig({
     conflictMergeColumns: ['notifyUserId'],
   }),
   tasks,
-  switches: async (app): Promise<SwitchProvider> => {
-    const features = await app.container.make(FeatureFlags)
-
-    return { enabledKeys: () => features.enabledKeys() }
-  },
+  switches: switches.custom(() => import('#services/outbox_switch_store')),
   options: {
     notifyChannel: 'app_tasks',
     listenApplicationName: 'app-worker-listen',
@@ -187,9 +196,88 @@ declare module 'adonis-outbox' {
 - `listenApplicationName` is what `pg_stat_activity` shows for the `LISTEN` connection of a worker, if your monitoring looks for a name.
 - `stickyPayloadKeys` lists the payload keys that a task keeps when a new record merges into it. The default is `accepted` and `refused`, the marks of `outbox.accept()` and `refuse()`. Your list replaces it, so repeat both and add the marks your handlers write themselves, here `writeStarted`.
 - `conflictMergeColumns` lists your columns that a record merged into a live task may change. Here a new `notifyUserId` replaces the old one, and a missing one does not.
-- Keep the return type on a `switches` function. The outbox is typed by this config, so if the service behind the switches uses the outbox itself, leaving it out makes TypeScript report that `outboxConfig` "implicitly has type 'any'".
 
 Check the [defaults](../packages/core/src/constants.ts) against your own worker too: retry ladder, lease, heartbeat, concurrency, retention.
+
+### Keep your own switches
+
+`switches.custom` loads a class of yours, which the container builds:
+
+```ts
+// app/services/outbox_switch_store.ts
+import { inject } from '@adonisjs/core'
+import type { SwitchStore } from 'adonis-outbox'
+import FeatureFlags from '#services/feature_flags'
+
+@inject()
+export default class OutboxSwitchStore implements SwitchStore {
+  readonly source = 'feature flags'
+
+  constructor(private readonly features: FeatureFlags) {}
+
+  async read(keys: readonly string[]) {
+    // A method of your own service: the names of the flags that are on.
+    const enabled = await this.features.enabledKeys()
+
+    return new Map(keys.map((key) => [key, enabled.has(key)]))
+  }
+}
+```
+
+- `read` answers for every key it is given, with `true`, `false` or `'default'`. A key it leaves out counts as unavailable, and its tasks are held.
+- `source` is what `node ace outbox:switches` shows. Left out, it is `custom`.
+- The class is loaded when the app boots, and the config does not read its types. So it can use services that are typed by the outbox: TypeScript sees no circle, and there is no return type to write by hand.
+- While the app builds it, the outbox waits for it. Neither the store nor what it injects may import `adonis-outbox/service`, or ask the container for the outbox.
+
+A worker trusts what it read for five seconds. To have a flag count at once, call `refresh()` after your app changed it. It wakes the workers that have a `listenUrl`:
+
+```ts
+// app/controllers/feature_flags_controller.ts
+import { inject } from '@adonisjs/core'
+import type { HttpContext } from '@adonisjs/core/http'
+import { outboxSwitches } from 'adonis-outbox/service'
+import FeatureFlags from '#services/feature_flags'
+
+@inject()
+export default class FeatureFlagsController {
+  constructor(private readonly features: FeatureFlags) {}
+
+  async update({ params, request, response }: HttpContext) {
+    await this.features.set(params.key, request.input('enabled') === true)
+    await outboxSwitches.refresh()
+
+    return response.noContent()
+  }
+}
+```
+
+The switches are read-only for the outbox: your app goes on changing them its own way. To change them with `outboxSwitches.disable` and `node ace outbox:switch:disable` too, implement `WritableSwitchStore` and say so in the config, with `switches.custom(() => import('#services/outbox_switch_store'), { writable: true })`. Its `write(key, change)` stores the change and returns the record as it is now. When `change.ifRevision` is given and is not the current `revision`, it throws an `OutboxError` with the code `E_SWITCH_CONFLICT`. The check and the write must be one atomic step. The workers are then told by themselves, without `refresh()`.
+
+### Move them to the database
+
+You can also leave your flags for the table of the package, now or later:
+
+1. Add `switches` to the exports of `database/outbox_schema.ts`, then generate and run the migration. It only creates `outbox_switch`. `tableNames: { switches: 'task_switch' }` gives it another name.
+
+   ```sql
+   CREATE TABLE "outbox_switch" (
+     "key" text PRIMARY KEY,
+     "enabled" boolean,
+     "until" timestamp with time zone,
+     "reason" text NOT NULL,
+     "actorId" text,
+     "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
+     "revision" uuid DEFAULT gen_random_uuid() NOT NULL
+   );
+   ```
+
+2. Copy the flags that are off. A switch without a row follows its default, which is on:
+
+   ```sql
+   INSERT INTO "outbox_switch" ("key", "enabled", "reason") VALUES ('builds', false, 'Copied from the feature flags');
+   ```
+
+3. Write `switches: switches.database()` in `config/outbox.ts`, and deploy. Ship the migration first: without the table, the switches cannot be read, and every kind that has one is held.
 
 ## 6. Replace the calls
 
@@ -200,6 +288,7 @@ Check the [defaults](../packages/core/src/constants.ts) against your own worker 
 | Wake what waits for an organization         | `outbox.release({ kind, extraFilters: { orgId } }, { tx })`                 |
 | Retry, cancel or dismiss from a back office | `outbox.requeue`, `cancel` or `ignore`, with `actorId`                      |
 | Check the lease before an external write    | `context.fence()` in a handler                                              |
+| Stop a kind of work for a while             | `outboxSwitches.disable`, or your own flags and `outboxSwitches.refresh()`  |
 | Notify people when a task fails             | The `onSettledInTx` and `onReclaimedInTx` [hooks](./observability.md#hooks) |
 | List and search tasks                       | Your own queries, on the same `tasks` table                                 |
 
@@ -296,7 +385,7 @@ If you send e-mails or webhooks from a table of yours, move them one table at a 
 
 1. Ship the migration of step 3.
 2. Deploy the app and its workers. Old and new workers can share the queue as long as the old ones claim with `FOR UPDATE SKIP LOCKED` and check a claim token when they settle.
-3. Run `node ace outbox:status`: the workers, the clocks and the failures.
+3. Run `node ace outbox:status`: whether a worker is online, what is due or held, the switches and the failures.
 
 A kind with a `clock` keeps its kind as its key. If your own recurring tasks use another key, end them, or each will run twice.
 

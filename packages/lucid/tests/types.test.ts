@@ -27,7 +27,7 @@ interface OverloadedLucid {
   }
 }
 
-const registry = defineTasks()({ mail: { internal: true, handler: async () => taskDone() } })
+const registry = defineTasks()({ mail: { handler: async () => taskDone() } })
 
 /** Only compiled: these clients do not exist at run time. */
 const build = () => {

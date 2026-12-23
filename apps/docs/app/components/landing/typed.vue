@@ -14,7 +14,7 @@ const VIEWS = [
       },
       {
         lines: [3],
-        text: 'Every task declares a switch or internal: true. Forget it and TypeScript refuses to compile.',
+        text: 'Optional. With defineSwitches, every task names a switch or says switch: false, or it won’t compile.',
         title: 'Compile-time switches',
       },
       {

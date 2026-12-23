@@ -4,7 +4,7 @@ const STATES = [
   {
     done: '',
     heading: 'Switch off',
-    note: 'New claims stop within 5 s',
+    note: 'NOTIFY stops new claims at once',
     on: false,
     queue: ['INV-2043', 'INV-2042', 'INV-2041'],
     running: 'INV-2040',
@@ -129,8 +129,8 @@ const STATES = [
         </g>
       </g>
     </template>
-    A held task is an ordinary <code>QUEUED</code> row. Workers read the switch again every
-    <code>switchCacheMs</code>, 5 seconds by default.
+    A held task is an ordinary <code>QUEUED</code> row. A change wakes listening workers with
+    <code>NOTIFY</code>. The others notice within <code>switchCacheMs</code>, 5 seconds by default.
   </DiagramFrame>
 </template>
 

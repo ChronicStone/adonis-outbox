@@ -14,6 +14,7 @@ import type {
   OutboxOptions,
   OutboxOverview,
   OutboxService,
+  OutboxSwitchesHandle,
   OutboxTask,
   OutboxTaskFor,
   OutboxTelemetry,
@@ -22,11 +23,14 @@ import type {
   ReclaimedContext,
   RecordedTask,
   SettledContext,
-  SwitchProvider,
+  SwitchChangeContext,
+  SwitchDefinition,
+  SwitchStore,
   TaskExtraColumns,
   TaskHandlerFor,
   TaskKind,
   TaskRecordInputFor,
+  WritableSwitchStore,
 } from '@adonis-outbox/core'
 import type { ApplicationService, ConfigProvider } from '@adonisjs/core/types'
 import type { OutboxRegistry } from './index.js'
@@ -46,6 +50,8 @@ export interface OutboxDriver<
   adapter: OutboxAdapter<TTask, TTx, TExtraInput, TExtraFilters>
   /** Where `OutboxInbox` keeps the messages it processed. Without it, only the inbox is refused. */
   inboxStore?: InboxStore<TTx>
+  /** Where `switches.database()` keeps the switches. Without it, only that one is refused. */
+  switchStore?: WritableSwitchStore<any>
   /**
    * Keeps the state of a delivery in the same database, from its definition. Without it,
    * `createDeliveryRunner` needs a `store`.
@@ -78,6 +84,21 @@ export type OutboxDriverProvider<
 /** A value, or a function that builds it from the booted application. */
 export type FromApp<TValue> = TValue | ((app: ApplicationService) => TValue | Promise<TValue>)
 
+/** The switches of an application and where they are kept, as `defineSwitches` returns them. */
+export interface OutboxSwitchProvider<
+  TKey extends string = string,
+  TWritable extends boolean = boolean,
+> {
+  readonly definitions: Readonly<Record<TKey, SwitchDefinition>>
+  /** Gives the store once the application has booted, from the driver of its outbox. */
+  readonly resolve: (
+    app: ApplicationService,
+    driver: Pick<OutboxDriver, 'switchStore'>,
+  ) => SwitchStore<any> | Promise<SwitchStore<any>>
+  /** Never set: it only carries the types to `defineConfig`. */
+  readonly '~switchTypes'?: { key: TKey; writable: TWritable }
+}
+
 /** A named worker profile, picked with `node ace outbox:run --lane=<name>`. */
 export interface OutboxLane<TKind extends string = string> {
   /** The only kinds this worker claims. Defaults to all of them. */
@@ -97,6 +118,8 @@ export interface OutboxConfigTypes<
   TExtraInput extends object,
   TExtraFilters extends object,
   TDelivery = any,
+  TSwitchKey extends string = string,
+  TWritable extends boolean = boolean,
 > {
   tasks: TRegistry
   task: TTask
@@ -104,6 +127,8 @@ export interface OutboxConfigTypes<
   extraInput: TExtraInput
   extraFilters: TExtraFilters
   delivery: TDelivery
+  switchKey: TSwitchKey
+  switchesWritable: TWritable
 }
 
 /** What `config/outbox.ts` exports. Build it with `defineConfig`, which infers every parameter. */
@@ -116,12 +141,14 @@ export interface OutboxConfig<
   TSettledTxResult = any,
   TReclaimedTxResult = any,
   TDelivery = any,
+  TSwitchKey extends string = string,
+  TWritable extends boolean = boolean,
 > {
   driver: OutboxDriverProvider<TTask, TTx, TExtraInput, TExtraFilters, TDelivery>
   /** Every task kind of the application, from `defineTasks`. */
   tasks: TRegistry
-  /** Says which switches are on. Left out, they all are. */
-  switches?: FromApp<SwitchProvider>
+  /** The switches the tasks name, and where they are kept. Needed as soon as one task has one. */
+  switches?: OutboxSwitchProvider<TSwitchKey, TWritable>
   hooks?: FromApp<
     OutboxLifecycleHooks<
       AnyOutboxTaskFor<TRegistry, TaskExtraColumns<TTask>>,
@@ -143,7 +170,9 @@ export interface OutboxConfig<
     TTx,
     TExtraInput,
     TExtraFilters,
-    TDelivery
+    TDelivery,
+    TSwitchKey,
+    TWritable
   >
 }
 
@@ -180,6 +209,17 @@ export type RegisteredExtraFilters = OutboxRegistry extends {
 /** What `outbox.createDeliveryRunner` takes as the `definition` of a delivery. */
 export type RegisteredDeliveryDefinition = OutboxRegistry extends { delivery: infer T } ? T : any
 
+export type RegisteredSwitchKey = OutboxRegistry extends { switchKey: infer T extends string }
+  ? T
+  : string
+
+/** Whether operators can change the switches. `boolean` when only running tells. */
+export type RegisteredSwitchesWritable = OutboxRegistry extends {
+  switchesWritable: infer T extends boolean
+}
+  ? T
+  : boolean
+
 export type RegisteredOutboxService = OutboxService<
   RegisteredTasks,
   RegisteredTaskRow,
@@ -200,6 +240,12 @@ export type RegisteredOutboxWorker = OutboxWorker<
 export type RegisteredOutboxInbox = OutboxInbox<RegisteredTx>
 
 export type RegisteredOutboxOverview = OutboxOverview<RegisteredTasks, RegisteredTaskRow>
+
+/** The switches of the application. They only have `enable`, `disable` and `reset` when writable. */
+export type RegisteredOutboxSwitches = OutboxSwitchesHandle<
+  RegisteredSwitchKey,
+  RegisteredSwitchesWritable
+>
 
 /** Any task of the application, narrowed by its `kind`. */
 export type RegisteredTask = AnyOutboxTaskFor<RegisteredTasks, TaskExtraColumns<RegisteredTaskRow>>
@@ -240,6 +286,7 @@ declare module '@adonisjs/core/types' {
     'outbox.fence': OutboxFence
     'outbox.overview': RegisteredOutboxOverview
     'outbox.inbox': RegisteredOutboxInbox
+    'outbox.switches': RegisteredOutboxSwitches
   }
 
   interface EventsList {
@@ -248,5 +295,6 @@ declare module '@adonisjs/core/types' {
     'outbox:reclaimed': ReclaimedContext<RegisteredTask>
     'outbox:exhausted': ExhaustedContext<RegisteredTask>
     'outbox:cancelled': CancelledContext<RegisteredTask>
+    'outbox:switch:changed': SwitchChangeContext<RegisteredSwitchKey>
   }
 }

@@ -1,3 +1,4 @@
+import type { SwitchChangeContext } from './outbox_switches.js'
 import type { TaskSettlement } from './settlement.js'
 import type { OutboxTask, TaskLeaseLostOutcome, TaskOutcome } from './types.js'
 
@@ -63,6 +64,11 @@ export interface OutboxLifecycleHooks<
   onExhausted?: (context: ExhaustedContext<TTask>) => void | Promise<void>
   /** An operator cancelled a queued task or ignored a failed one. `task.code` says which. */
   onCancelled?: (context: CancelledContext<TTask>) => void | Promise<void>
+  /**
+   * An operator enabled, disabled or reset a switch. Runs once the change is stored, when the
+   * `OutboxSwitches` has this hook as its `onChanged`.
+   */
+  onSwitchChanged?: (context: SwitchChangeContext) => void | Promise<void>
 }
 
 /** Types the hooks of a registry while inferring what the `InTx` hooks return. */

@@ -38,7 +38,6 @@ const { db } = database
 
 const registry = defineTasks<never, TestTx>()({
   invoice: {
-    internal: true,
     handler: {
       run: async () => taskFail({ code: 'REFUSED' }),
       requeue: async (task, tx) => {
@@ -50,7 +49,7 @@ const registry = defineTasks<never, TestTx>()({
       },
     },
   },
-  sync: { internal: true, clock: { every: HOUR_MS }, handler: async () => taskDone() },
+  sync: { clock: { every: HOUR_MS }, handler: async () => taskDone() },
 })
 
 const invoice = async () => {

@@ -1,13 +1,21 @@
 import {
+  defineSwitches,
   defineTasks,
   DeliveryRunner,
   OutboxOverview,
   OutboxService,
+  OutboxSwitches,
   OutboxWorker,
   taskDone,
   unchecked,
 } from '@adonis-outbox/core'
-import type { DeliveryStore, JsonRecord, OutboxTaskColumns, TaskState } from '@adonis-outbox/core'
+import type {
+  DeliveryStore,
+  JsonRecord,
+  OutboxTaskColumns,
+  TaskState,
+  WritableSwitchStore,
+} from '@adonis-outbox/core'
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import type { NodePgDatabase, NodePgTransaction } from 'drizzle-orm/node-postgres'
@@ -17,6 +25,7 @@ import { describe, expect, expectTypeOf, test } from 'vite-plus/test'
 import {
   createDrizzleAdapter,
   createDrizzleDeliveryStore,
+  createDrizzleSwitchStore,
   createOutboxSchema,
 } from '../src/index.js'
 import type {
@@ -26,6 +35,7 @@ import type {
   InferOutboxExtraInput,
   InferOutboxTaskRow,
   OutboxSchema,
+  OutboxSchemaLike,
 } from '../src/index.js'
 
 /*
@@ -73,7 +83,14 @@ const connect = (): Db => {
 
 const adapter = createDrizzleAdapter({ db: connect(), schema: extended })
 
-const registry = defineTasks<'mailer', Tx, { accountId: string | null }>()({
+const catalog = defineSwitches({ mailer: {} })
+
+const switches = new OutboxSwitches({
+  ...catalog,
+  store: createDrizzleSwitchStore({ db: connect(), schema: extended }),
+})
+
+const registry = defineTasks<typeof catalog, Tx, { accountId: string | null }>(catalog)({
   mail: {
     switch: 'mailer',
     payload: unchecked<{ to: string }>(),
@@ -92,7 +109,7 @@ const registry = defineTasks<'mailer', Tx, { accountId: string | null }>()({
   },
 })
 
-const service = new OutboxService({ registry, adapter })
+const service = new OutboxService({ registry, adapter, switches })
 
 const mail = { kind: 'mail', key: '1', createdBy: 'test', payload: { to: 'a' } } as const
 
@@ -105,6 +122,17 @@ describe('a schema', () => {
     expectTypeOf(extended).toExtend<OutboxSchema>()
 
     expect(plain.actorColumn).toBe('actorId')
+  })
+
+  test('may have no table for the inbox and the switches', () => {
+    const { inbox: _inbox, switches: _switches, ...earlier } = plain
+
+    expectTypeOf(earlier).toExtend<OutboxSchema>()
+    expectTypeOf(earlier).toExtend<OutboxSchemaLike>()
+    expectTypeOf(plain).toExtend<OutboxSchemaLike>()
+    expectTypeOf(extended).toExtend<OutboxSchemaLike>()
+
+    expect(createDrizzleAdapter({ db: connect(), schema: earlier }).schema).toBe(earlier)
   })
 
   test('keeps the names it was given', () => {
@@ -283,6 +311,7 @@ describe('the services over an adapter', () => {
     const worker = new OutboxWorker({
       registry,
       adapter,
+      switches,
       hooks: {
         onSettledInTx: async (tx, { task }) => {
           expectTypeOf(tx).toEqualTypeOf<Tx>()
@@ -292,7 +321,7 @@ describe('the services over an adapter', () => {
       },
     })
 
-    const overview = new OutboxOverview({ registry, adapter })
+    const overview = new OutboxOverview({ registry, adapter, switches })
 
     expect(
       neverRun(async () => {
@@ -303,6 +332,27 @@ describe('the services over an adapter', () => {
     ).toBeTypeOf('function')
 
     expect(worker.workerId).toContain('worker-')
+  })
+})
+
+describe('a switch store', () => {
+  test('takes the keys it is told, and a schema with its table', () => {
+    const store = createDrizzleSwitchStore<'mailer'>({ db: connect(), schema: plain })
+
+    const renamed = createOutboxSchema({ tableNames: { switches: 'flag' } })
+
+    expectTypeOf(store).toEqualTypeOf<WritableSwitchStore<'mailer'>>()
+    expectTypeOf<(typeof plain.switches)['_']['name']>().toEqualTypeOf<'outbox_switch'>()
+    expectTypeOf<(typeof renamed.switches)['_']['name']>().toEqualTypeOf<'flag'>()
+
+    expect(
+      neverRun(() => {
+        const { switches: _switches, ...earlier } = plain
+
+        // @ts-expect-error there is no table to keep them in
+        createDrizzleSwitchStore({ db: connect(), schema: earlier })
+      }),
+    ).toBeTypeOf('function')
   })
 })
 

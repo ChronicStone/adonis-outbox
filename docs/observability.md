@@ -2,12 +2,14 @@
 
 The outbox reports what it does in four ways. Each one works alone.
 
-| Use                       | For                                                                |
-| ------------------------- | ------------------------------------------------------------------ |
-| `node ace outbox:status`  | A look at the queue from a terminal, or as JSON with `--json`      |
-| `adonis-outbox/otel`      | OpenTelemetry spans, without writing any code                      |
-| AdonisJS events and hooks | Reacting to failures in your app: alerts, notices, follow-up tasks |
-| `telemetry`               | Wide events, logs, gauges, correlation ids, and redaction          |
+| Use                       | For                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------ |
+| `node ace outbox:status`  | A look at the queue and the switches from a terminal, or as JSON with `--json` |
+| `adonis-outbox/otel`      | OpenTelemetry spans, without writing any code                                  |
+| AdonisJS events and hooks | Reacting to failures in your app: alerts, notices, follow-up tasks             |
+| `telemetry`               | Wide events, logs, gauges, correlation ids, and redaction                      |
+
+`outbox:status` counts what is due, running, waiting, held and failed for each kind, then lists every switch with its state, what it holds, until when and why. `node ace outbox:switches` shows the switches alone, with their defaults, their kinds and where they are kept, and ends with the exit code 1 when one cannot be read. With `--json`, neither prints payloads, nor why and by whom a switch was changed.
 
 ## OpenTelemetry
 
@@ -28,14 +30,15 @@ const sdk = new NodeSDK({
 sdk.start()
 ```
 
-| Span              | Covers                                                         |
-| ----------------- | -------------------------------------------------------------- |
-| `outbox.record`   | Recording one task or a batch. A child of the active span.     |
-| `task <kind>`     | One attempt, with its outcome. The root of its own trace.      |
-| `outbox.reclaim`  | A pass that took back lost tasks, or failed. Others are quiet. |
-| `delivery <name>` | One run of a [DeliveryRunner](./delivery-runner.md).           |
+| Span                   | Covers                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------- |
+| `outbox.record`        | Recording one task or a batch. A child of the active span.                                        |
+| `task <kind>`          | One attempt, with its outcome. The root of its own trace.                                         |
+| `outbox.reclaim`       | A pass that took back lost tasks, or failed. Others are quiet.                                    |
+| `delivery <name>`      | One run of a [DeliveryRunner](./delivery-runner.md).                                              |
+| `outbox.switch.change` | An operator enabled, disabled or reset a [switch](./getting-started.md#hold-tasks-with-switches). |
 
-A task span carries `task.id`, `task.kind`, `task.key`, `task.attempt`, `task.outcome` and `task.code`, and the events `retry.scheduled`, `wait` and `lease.lost`. Payloads and results are never on a span.
+A task span carries `task.id`, `task.kind`, `task.key`, `task.attempt`, `task.outcome` and `task.code`, and the events `retry.scheduled`, `wait` and `lease.lost`. A switch span carries `switch.key`, `switch.action`, `switch.actor_id` and `switch.state`. Payloads, results and the reason of a switch are never on a span.
 
 What a handler traces is nested under its task span with `@opentelemetry/api` 1.10 or later. Do not combine the instrumentation with a `telemetry.runInSpan` of your own, or each task gets two spans.
 
@@ -43,13 +46,14 @@ What a handler traces is nested under its task span with `@opentelemetry/api` 1.
 
 The provider emits these on the AdonisJS emitter:
 
-| Event              | When                                                                                     |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| `outbox:recorded`  | Tasks were recorded. With `transactional: true`, your transaction has not committed yet. |
-| `outbox:settled`   | An attempt was settled, also when the task runs again. See `next.state`.                 |
-| `outbox:reclaimed` | Tasks of a dead worker were taken back.                                                  |
-| `outbox:exhausted` | A task ended as `FAILED`.                                                                |
-| `outbox:cancelled` | An operator cancelled or ignored a task.                                                 |
+| Event                   | When                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `outbox:recorded`       | Tasks were recorded. With `transactional: true`, your transaction has not committed yet.   |
+| `outbox:settled`        | An attempt was settled, also when the task runs again. See `next.state`.                   |
+| `outbox:reclaimed`      | Tasks of a dead worker were taken back.                                                    |
+| `outbox:exhausted`      | A task ended as `FAILED`.                                                                  |
+| `outbox:cancelled`      | An operator cancelled or ignored a task.                                                   |
+| `outbox:switch:changed` | An operator enabled, disabled or reset a switch. Has its `key`, `action` and new `status`. |
 
 ```ts
 import emitter from '@adonisjs/core/services/emitter'
@@ -64,7 +68,7 @@ emitter.on('outbox:exhausted', ({ outcome, task }) => {
 })
 ```
 
-They are emitted in the process that did the work, so most of them fire in the worker.
+They are emitted in the process that did the work, so most of them fire in the worker. `outbox:switch:changed` fires where the change was made, once it is stored: the web server, or the Ace command. A switch that turns back by itself at its `until` emits nothing.
 
 ## Hooks
 
@@ -111,30 +115,30 @@ declare module 'adonis-outbox' {
 }
 ```
 
-There are also `onReclaimedInTx` and `onReclaimed`, for the tasks of a dead worker, then `onExhausted` and `onCancelled`. A task that fails because its worker died goes through the reclaim hooks, not the settle ones. The hooks after commit cannot undo anything, so an error there is only logged.
+There are also `onReclaimedInTx` and `onReclaimed`, for the tasks of a dead worker, then `onExhausted`, `onCancelled` and `onSwitchChanged`. A task that fails because its worker died goes through the reclaim hooks, not the settle ones. The hooks after commit cannot undo anything, so an error there is only logged.
 
-`hooks`, `switches`, `telemetry` and `delivery` also take a function of the application, `async (app) => ({ ... })`, to get services from the container.
+`hooks`, `telemetry` and `delivery` also take a function of the application, `async (app) => ({ ... })`, to get services from the container.
 
 ## Telemetry
 
 `telemetry` takes any part of `OutboxTelemetry`:
 
-| Method                                             | What it is for                                                                  |
-| -------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `runWithEvent`                                     | One wide event for each run, reclaim, and outage of the polling or of `LISTEN`  |
-| `log`                                              | What no event tells: a hook that failed, a message that could not be sent       |
-| `getCorrelationId`                                 | Stored as `traceId` on the tasks and attempts written now                       |
-| `getActiveCause`                                   | Stored as `causedBy` on a recorded task, such as `user:12` or `task:<id>`       |
-| `reportBacklog`                                    | A sample of the queue every 30 seconds, per kind                                |
-| `sanitizeError`                                    | Turns what was thrown into an error that is safe to store and log               |
-| `redactOutcome`                                    | Removes what must not be stored from an outcome, before it is settled or traced |
-| `runInSpan`, `tagSpan`, `failSpan`, `addSpanEvent` | Your own spans, instead of `OutboxInstrumentation`                              |
+| Method                                             | What it is for                                                                                  |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `runWithEvent`                                     | One wide event for each run, reclaim, and outage of the polling, of `LISTEN` or of the switches |
+| `log`                                              | What no event tells: a hook that failed, a message that could not be sent                       |
+| `getCorrelationId`                                 | Stored as `traceId` on the tasks and attempts written now                                       |
+| `getActiveCause`                                   | Stored as `causedBy` on a recorded task, such as `user:12` or `task:<id>`                       |
+| `reportBacklog`                                    | A sample of the queue every 30 seconds, per kind                                                |
+| `sanitizeError`                                    | Turns what was thrown into an error that is safe to store and log                               |
+| `redactOutcome`                                    | Removes what must not be stored from an outcome, before it is settled or traced                 |
+| `runInSpan`, `tagSpan`, `failSpan`, `addSpanEvent` | Your own spans, instead of `OutboxInstrumentation`                                              |
 
 Without `telemetry`, the engine's own warnings go to the AdonisJS logger. Once you give one, include `log`, or they are dropped.
 
 An error is told once. With a `runWithEvent` of yours, the error of a run or of an outage goes to `event.error`, and is not logged too. Without one, it goes to `log`.
 
-An outage is told once when it starts and once when it is over, whatever the number of polls or retries in between. `runWithEvent` gets `{ operation: 'tasks.poll', workerId, step, outcome: 'failed' }`, then `outcome: 'recovered'` when every step of the poll that failed works again. A step that starts to fail while another one does is part of the same outage. `LISTEN` does the same with `tasks.listen`. The steps of the poll are independent: a `reportBacklog` or an `onReclaimedInTx` that throws does not stop the worker from running tasks.
+An outage is told once when it starts and once when it is over, whatever the number of polls or retries in between. `runWithEvent` gets `{ operation: 'tasks.poll', workerId, step, outcome: 'failed' }`, then `outcome: 'recovered'` when every step of the poll that failed works again. A step that starts to fail while another one does is part of the same outage. `LISTEN` does the same with `tasks.listen`, and the switches with `tasks.switches` while [some cannot be read](./getting-started.md#when-they-cannot-be-read). The steps of the poll are independent: a `reportBacklog` or an `onReclaimedInTx` that throws does not stop the worker from running tasks.
 
 `runInSpan` receives the whole task row. `OutboxTelemetry` takes the type of that row, so your own columns are typed too:
 
@@ -221,7 +225,7 @@ export const backlogTelemetry: Partial<OutboxTelemetry> = {
 }
 ```
 
-Alert on `oldest_due`: it rises whenever nobody is keeping up, whatever the reason. Every worker reports the whole queue, so take the maximum across workers, not the sum.
+Alert on `oldest_due`: it rises whenever nobody is keeping up, whatever the reason. Tasks behind a switch that is off are counted in `held` and not in `due`, so they do not raise it. Every worker reports the whole queue, so take the maximum across workers, not the sum.
 
 ## Diagnostics channels
 
@@ -235,6 +239,7 @@ The engine publishes on `node:diagnostics_channel` tracing channels, which cost 
 | `taskReclaimChannel`  | `adonis_outbox.task.reclaim`  | `expired`                       |
 | `deliveryRunChannel`  | `adonis_outbox.delivery.run`  | `run`                           |
 | `inboxProcessChannel` | `adonis_outbox.inbox.process` | `duplicate`                     |
+| `switchChangeChannel` | `adonis_outbox.switch.change` | `status`                        |
 
 ```ts
 import { tracingChannel } from 'node:diagnostics_channel'
@@ -255,18 +260,19 @@ tracingChannel<TaskExecuteMessage>('adonis_outbox.task.execute').subscribe({
 
 ## A dashboard
 
-`outboxOverview.overview()` returns everything a status page needs: totals, one line per kind, open failures with how many times in a row each failed, clocks with their next run, and attempts per hour and per day.
+`outboxOverview.overview()` returns everything a status page needs: totals, one line per kind, open failures with how many times in a row each failed, clocks with their next run, switches with what each one holds, and attempts per hour and per day.
 
 ```ts
 import { outboxOverview } from 'adonis-outbox/service'
 
-const { clocks, failures, kinds, totals } = await outboxOverview.overview({
+const { clocks, failures, kinds, switches, totals } = await outboxOverview.overview({
   timeZone: 'Europe/Paris',
 })
 
 const late = kinds.filter((kind) => kind.late)
+const off = switches.filter((own) => own.state !== 'enabled')
 
-console.log(totals.failed, failures.length, clocks.length, late.length)
+console.log(totals.failed, failures.length, clocks.length, late.length, off.length)
 ```
 
-`failures` holds whole task rows, payloads included. Pick the fields you show.
+`failures` holds whole task rows, payloads included, and `switches` the reason and the actor of each change. Pick the fields you show.

@@ -1,5 +1,6 @@
 import { Socket } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { SWITCHES_NOTIFY_PAYLOAD } from './constants.js'
 import type { OutboxOptions } from './constants.js'
 import { isObject } from './json.js'
 import { noop } from './noop.js'
@@ -12,7 +13,8 @@ interface ListenClient {
   query: (statement: string) => Promise<object>
   end: () => Promise<void>
   on: ((event: 'error', listener: (cause: Error) => void) => void) &
-    ((event: 'end' | 'notification', listener: () => void) => void)
+    ((event: 'end', listener: () => void) => void) &
+    ((event: 'notification', listener: (message: { payload?: string }) => void) => void)
 }
 
 interface ListenClientConfig {
@@ -25,7 +27,7 @@ interface ListenClientConfig {
 type ListenClientConstructor = new (config: ListenClientConfig) => ListenClient
 
 /**
- * Holds one `LISTEN` connection and says when a task was recorded.
+ * Holds one `LISTEN` connection and says when a task was recorded or a switch changed.
  *
  * Polling stays the safety net; a notification only shortens the wait. A dropped or never-made
  * connection therefore costs latency (the poll interval), never a missed task.
@@ -43,7 +45,8 @@ export class NotificationListener {
       options: OutboxOptions
       telemetry: Pick<OutboxTelemetry, 'log' | 'runWithEvent' | 'sanitizeError'>
       workerId: string
-      onNotify: () => void
+      /** Given `SWITCHES_NOTIFY_PAYLOAD` when the switches may have changed. */
+      onNotify: (payload?: string) => void
     },
   ) {
     this.outage = new Outage({
@@ -130,7 +133,7 @@ export class NotificationListener {
         current.on('end', () => resolve(new Error('The LISTEN connection closed.')))
       })
 
-      current.on('notification', () => this.input.onNotify())
+      current.on('notification', ({ payload }) => this.input.onNotify(payload))
 
       // pg never settles connect() once end() was called during the handshake (stop() does), so
       // the client closing is what ends the wait too.
@@ -147,8 +150,9 @@ export class NotificationListener {
       connected = true
 
       if (!this.stopping) {
-        // A task recorded before the LISTEN was in place never notified this worker.
-        this.input.onNotify()
+        // A task recorded, or a switch changed, before the LISTEN was in place never notified this
+        // worker.
+        this.input.onNotify(SWITCHES_NOTIFY_PAYLOAD)
         await this.outage.end()
 
         throw await closed

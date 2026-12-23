@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 import {
   createMemoryAdapter,
+  createMemorySwitchStore,
   DEFAULT_RETRY_LADDER_MS,
+  defineSwitches,
   defineTask,
   defineTasks,
   OutboxFence,
+  OutboxSwitches,
   taskAgain,
   taskDone,
   taskExecuteChannel,
@@ -61,8 +64,7 @@ const throwBroken = async () => {
   throw new Error('broken')
 }
 
-const mail = (handler: TaskHandlerFunction<OutboxTask>) =>
-  defineTasks()({ mail: { internal: true, handler } })
+const mail = (handler: TaskHandlerFunction<OutboxTask>) => defineTasks()({ mail: { handler } })
 
 describe('running a task', () => {
   test('claims it, runs it, settles it and files the attempt', async () => {
@@ -134,7 +136,6 @@ describe('running a task', () => {
     const setup = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           handler: {
             run: async () => {
               throw new Error('provider is down')
@@ -188,7 +189,6 @@ describe('running a task', () => {
     const setup = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           retryLadderMs: [10],
           handler: async () => taskRetry({ code: 'DOWN' }),
         },
@@ -364,7 +364,7 @@ describe('running a task', () => {
 
   test('retries a handler that returns no outcome', async () => {
     const setup = outbox({
-      mail: { internal: true, handler: async () => undefined as never },
+      mail: { handler: async () => undefined as never },
     })
 
     await setup.service.record({ ...base, kind: 'mail', key: '1' })
@@ -394,7 +394,6 @@ describe('running a task', () => {
 
     const setup = outbox({
       mail: defineTask({
-        internal: true,
         handler: async (task) => {
           seen.push(task.payload.v)
 
@@ -430,7 +429,7 @@ describe('building handlers', () => {
     }
 
     for (const handler of [Handler, async () => ({ default: Handler })]) {
-      const setup = outbox(defineTasks()({ mail: { internal: true, handler } }), {
+      const setup = outbox(defineTasks()({ mail: { handler } }), {
         resolveHandler: async (constructor) => new constructor('injected'),
       })
 
@@ -444,11 +443,14 @@ describe('building handlers', () => {
 
 describe('switches', () => {
   test('hold a kind while it is off, and let it go once on', async () => {
-    const enabled = new Set<string>()
+    const switches = new OutboxSwitches({
+      ...defineSwitches({ mailer: { default: 'disabled' } }),
+      store: createMemorySwitchStore(),
+    })
 
     const setup = outbox(
-      defineTasks<'mailer'>()({ mail: { switch: 'mailer', handler: async () => taskDone() } }),
-      { switchProvider: { enabledKeys: async () => new Set(enabled) } },
+      defineTasks(switches)({ mail: { switch: 'mailer', handler: async () => taskDone() } }),
+      { switches },
     )
 
     await setup.service.record({ ...base, kind: 'mail', key: '1' })
@@ -456,34 +458,27 @@ describe('switches', () => {
     await expect(setup.worker.processDue()).resolves.toBe(0)
     expect(setup.only()).toMatchObject({ state: 'QUEUED', attempts: 0 })
 
-    enabled.add('mailer')
+    await switches.enable('mailer', { reason: 'Quota raised.' })
 
     await expect(setup.worker.processDue()).resolves.toBe(1)
-  })
-
-  test('are all on without a provider', async () => {
-    const { service, worker } = outbox(
-      defineTasks()({ mail: { switch: 'any', handler: async () => taskDone() } }),
-    )
-
-    await service.record({ ...base, kind: 'mail', key: '1' })
-
-    await expect(worker.processDue()).resolves.toBe(1)
   })
 
   test('are read afresh by a direct call, and kept a while by the loop', async () => {
     let reads = 0
 
     const { worker } = outbox(
-      mail(async () => taskDone()),
+      defineTasks<'mailer'>()({ mail: { switch: 'mailer', handler: async () => taskDone() } }),
       {
-        switchProvider: {
-          async enabledKeys() {
-            reads += 1
+        switches: new OutboxSwitches({
+          definitions: { mailer: {} },
+          store: {
+            async read(keys) {
+              reads += 1
 
-            return new Set()
+              return new Map(keys.map((key) => [key, 'default']))
+            },
           },
-        },
+        }),
       },
     )
 
@@ -540,10 +535,9 @@ describe('the claim of a task', () => {
       return taskDone()
     }
 
-    const setup = outbox(
-      defineTasks()({ a: { internal: true, handler }, b: { internal: true, handler } }),
-      { options: { pollIntervalMs: 2 } },
-    )
+    const setup = outbox(defineTasks()({ a: { handler }, b: { handler } }), {
+      options: { pollIntervalMs: 2 },
+    })
 
     await setup.service.recordMany(
       (['a', 'b', 'a', 'b'] as const).map((kind, index) => ({
@@ -916,7 +910,6 @@ describe('reclaiming', () => {
     const setup = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           handler: {
             run: async () => taskDone(),
             abandon: async (task) => {
@@ -1043,7 +1036,7 @@ describe('reclaiming', () => {
   test('never fails a clock', async () => {
     const setup = outbox(
       defineTasks()({
-        sync: { internal: true, clock: { every: HOUR_MS }, handler: async () => taskDone() },
+        sync: { clock: { every: HOUR_MS }, handler: async () => taskDone() },
       }),
     )
 
@@ -1079,8 +1072,8 @@ describe('clocks', () => {
 
   const registry = (handler: TaskHandlerFunction<OutboxTask> = async () => taskDone()) =>
     defineTasks()({
-      sync: { internal: true, clock: PARIS, serialKey: 'provider', handler },
-      mail: { internal: true, handler },
+      sync: { clock: PARIS, serialKey: 'provider', handler },
+      mail: { handler },
     })
 
   test('are armed once, whatever the number of workers', async () => {
@@ -1208,7 +1201,6 @@ describe('hooks', () => {
     const setup = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           handler: {
             run: async () => taskFail({ code: 'REFUSED' }),
             abandon: async (task) => {
@@ -1351,8 +1343,8 @@ describe('the polling loop', () => {
 
     const setup = outbox(
       defineTasks()({
-        mail: { internal: true, handler: async () => taskDone() },
-        site: { internal: true, clock: { every: HOUR_MS }, handler: async () => taskDone() },
+        mail: { handler: async () => taskDone() },
+        site: { clock: { every: HOUR_MS }, handler: async () => taskDone() },
       }),
       { telemetry, options: FAST },
     )
@@ -1470,8 +1462,8 @@ describe('the polling loop', () => {
 
     const setup = outbox(
       defineTasks()({
-        mail: { internal: true, handler: async () => taskDone() },
-        sync: { internal: true, clock: { every: HOUR_MS }, handler: async () => taskDone() },
+        mail: { handler: async () => taskDone() },
+        sync: { clock: { every: HOUR_MS }, handler: async () => taskDone() },
       }),
       {
         adapter,
@@ -1647,6 +1639,9 @@ describe('a worker that could not work', () => {
     [{ heartbeatMs: 1000, leaseMs: 1000 }, 'heartbeatMs'],
     [{ heartbeatMs: 0 }, 'heartbeatMs'],
     [{ heartbeatMs: 10, leaseMs: 1000, fenceMarginMs: 1000 }, 'fenceMarginMs'],
+    [{ switchReadTimeoutMs: 0 }, 'switchReadTimeoutMs'],
+    [{ switchReadTimeoutMs: Number.NaN }, 'switchReadTimeoutMs'],
+    [{ switchReadTimeoutMs: Number.POSITIVE_INFINITY }, 'switchReadTimeoutMs'],
   ])('is refused for its options %o', (options, name) => {
     expect(() => outbox(mail(handler), { options })).toThrow(name)
   })
@@ -1665,7 +1660,7 @@ describe('a worker that could not work', () => {
     { dailyAt: 'noon', timeZone: 'UTC' },
     { dailyAt: '04:00', timeZone: 'Europe/Nowhere' },
   ])('is refused for the clock %o', (clock) => {
-    expect(() => outbox(defineTasks()({ sync: { internal: true, clock, handler } }))).toThrow(
+    expect(() => outbox(defineTasks()({ sync: { clock, handler } }))).toThrow(
       'The clock of sync is invalid',
     )
   })
@@ -1682,8 +1677,8 @@ describe('a worker that could not work', () => {
 
 describe('lanes', () => {
   const registry = {
-    mail: { internal: true, handler: async () => taskDone() },
-    site: { internal: true, handler: async () => taskDone() },
+    mail: { handler: async () => taskDone() },
+    site: { handler: async () => taskDone() },
   } as const satisfies AnyTaskRegistry
 
   const deferWhenOnline = [{ lane: 'sites', kinds: ['site'] }]

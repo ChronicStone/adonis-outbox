@@ -15,7 +15,7 @@ const store = createDrizzleInboxStore({ db, schema })
 const inbox = new OutboxInbox({ store })
 
 const registry = defineTasks()({
-  receipt: { internal: true, handler: async () => taskDone() },
+  receipt: { handler: async () => taskDone() },
 })
 
 const service = new OutboxService({ registry, adapter: createDrizzleAdapter({ db, schema }) })

@@ -540,7 +540,6 @@ describe.each(VARIANTS)('$name', (variant) => {
     const { service, worker } = outbox.services(
       defineTasks()({
         'webhook.send': {
-          internal: true,
           handler: {
             run: async () =>
               deliveryTaskOutcome(await runner.run({ id, ...send(defined(attempts.shift())) })),
@@ -600,7 +599,7 @@ describe.each(VARIANTS)('$name', (variant) => {
 
   it('leaves the tasks alone while the outbox is faked, in a transaction of its own', async () => {
     const { service } = outbox.services(
-      defineTasks()({ mail: { internal: true, handler: async () => taskDone() } }),
+      defineTasks()({ mail: { handler: async () => taskDone() } }),
     )
 
     const before = await outbox.taskKeys()

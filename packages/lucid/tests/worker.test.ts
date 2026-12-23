@@ -1,5 +1,8 @@
 import {
+  createMemorySwitchStore,
+  defineSwitches,
   defineTasks,
+  OutboxSwitches,
   taskAgain,
   taskDone,
   taskFail,
@@ -28,7 +31,7 @@ const done = async () => taskDone()
 type Handler = TaskHandlerFunction<OutboxTask, any>
 
 /** One kind `job`, so a test only writes its handler. */
-const jobs = (handler: Handler) => defineTasks()({ job: { internal: true, handler } })
+const jobs = (handler: Handler) => defineTasks()({ job: { handler } })
 
 describe.each(VARIANTS)('$name', (variant) => {
   const outbox = testOutbox(variant)
@@ -278,7 +281,7 @@ describe.each(VARIANTS)('$name', (variant) => {
 
       const { service, worker } = outbox.services(
         defineTasks()({
-          job: { internal: true, retryLadderMs: [1000], handler: { run: done, abandon } },
+          job: { retryLadderMs: [1000], handler: { run: done, abandon } },
         }),
       )
 
@@ -367,7 +370,6 @@ describe.each(VARIANTS)('$name', (variant) => {
       const { service, worker } = outbox.services(
         defineTasks()({
           job: {
-            internal: true,
             retryLadderMs: [MINUTE_MS, HOUR_MS],
             handler: async (task) =>
               taskRetry({ code: 'DOWN', error: 'x'.repeat(600), result: { step: task.runs } }),
@@ -510,14 +512,19 @@ describe.each(VARIANTS)('$name', (variant) => {
   })
 
   it('holds the kinds whose switch is off', async () => {
-    const enabled = new Set<string>()
+    const catalog = defineSwitches({ mailer: { default: 'disabled' } })
+
+    const switches = new OutboxSwitches({
+      definitions: catalog.definitions,
+      store: createMemorySwitchStore(),
+    })
 
     const { service, worker } = outbox.services(
-      defineTasks<'mailer'>()({
-        job: { internal: true, handler: done },
+      defineTasks(catalog)({
+        job: { switch: false, handler: done },
         mail: { switch: 'mailer', handler: done },
       }),
-      { switchProvider: { enabledKeys: async () => new Set(enabled) } },
+      { switches },
     )
 
     await service.recordMany([
@@ -527,14 +534,14 @@ describe.each(VARIANTS)('$name', (variant) => {
 
     expect(await worker.processDue({ now: NOW })).toBe(1)
 
-    enabled.add('mailer')
+    await switches.enable('mailer', { reason: 'launch' })
 
     expect(await worker.processDue({ now: NOW })).toBe(1)
   })
 
   it('keeps one task for each clock, next to the ones recorded by hand', async () => {
     const registry = defineTasks()({
-      job: { internal: true, clock: { every: HOUR_MS }, handler: done },
+      job: { clock: { every: HOUR_MS }, handler: done },
     })
 
     const { newWorker, service, worker } = outbox.services(registry)
@@ -562,8 +569,8 @@ describe.each(VARIANTS)('$name', (variant) => {
   describe('worker lanes', () => {
     it('leave a kind to the specialized worker while it is online', async () => {
       const registry = defineTasks()({
-        job: { internal: true, handler: done },
-        site: { internal: true, handler: done },
+        job: { handler: done },
+        site: { handler: done },
       })
 
       const { newWorker, service } = outbox.services(registry, {

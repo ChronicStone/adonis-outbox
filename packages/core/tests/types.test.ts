@@ -3,10 +3,14 @@ import { describe, expect, expectTypeOf, test } from 'vite-plus/test'
 import { z } from 'zod'
 import {
   createMemoryAdapter,
+  createMemorySwitchStore,
+  createStaticSwitchStore,
   defineHooks,
+  defineSwitches,
   defineTask,
   defineTasks,
   OutboxService,
+  OutboxSwitches,
   OutboxWorker,
   taskAgain,
   taskDone,
@@ -23,16 +27,20 @@ import type {
   InferPayloadOutput,
   InferResultInput,
   InferResultOutput,
+  JsonRecord,
   MemoryTransaction,
   OutboxAdapter,
+  OutboxSwitchesHandle,
   OutboxTask,
   OutboxTaskFor,
   OutboxTelemetry,
   RecordedTask,
+  SwitchKey,
   TaskHandler,
   TaskHandlerFor,
   TaskRecordInputFor,
   TaskRunContext,
+  TaskSwitch,
 } from '../src/index.js'
 
 interface Extra {
@@ -66,7 +74,7 @@ const registry = defineTasks<'mailer' | 'billing', MemoryTransaction, Extra>()({
     },
   },
   'cache.warm': {
-    internal: true,
+    switch: false,
     payload: unchecked<{ depth: number } | undefined>(),
     handler: {
       async run(task) {
@@ -80,10 +88,15 @@ const registry = defineTasks<'mailer' | 'billing', MemoryTransaction, Extra>()({
       },
     },
   },
-  'tasks.purge': { internal: true, handler: async () => taskDone() },
+  'tasks.purge': { switch: false, handler: async () => taskDone() },
 })
 
 type Registry = typeof registry
+
+const switches = new OutboxSwitches({
+  definitions: { mailer: {}, billing: {} },
+  store: createStaticSwitchStore(),
+})
 
 type Record = TaskRecordInputFor<Registry, { accountId?: string }>
 
@@ -148,27 +161,27 @@ describe('inference', () => {
 const finish = async () => taskDone()
 
 describe('definitions', () => {
-  test('need a known switch or `internal`', () => {
+  test('need a known switch, or to say that they have none', () => {
     const define = defineTasks<'mailer'>()
 
     expect([
       define({ a: { switch: 'mailer', handler: finish } }),
-      define({ a: { internal: true, handler: finish } }),
-      // @ts-expect-error neither a switch nor internal
+      define({ a: { switch: false, handler: finish } }),
+      // @ts-expect-error neither a switch nor `false`
       define({ a: { handler: finish } }),
       // @ts-expect-error not a switch of the application
       define({ a: { switch: 'mialer', handler: finish } }),
-      // @ts-expect-error both
-      define({ a: { switch: 'mailer', internal: true, handler: finish } }),
-      // @ts-expect-error neither a switch nor internal
-      defineTask({ handler: finish }),
+      // @ts-expect-error declared on its own without a switch
+      define({ a: defineTask({ handler: finish }) }),
+      // @ts-expect-error declared on its own with another switch
+      define({ a: defineTask({ switch: 'mialer', handler: finish }) }),
     ]).toHaveLength(6)
   })
 
   test('accept every form of handler and check it against the schemas', () => {
     const payload = z.object({ to: z.string(), copies: z.number() })
     const result = z.object({ messageId: z.string() })
-    const contract = { internal: true, payload, result } as const
+    const contract = { payload, result } as const
 
     class Wrong {
       async run(task: OutboxTask<{ to: number }>) {
@@ -197,7 +210,6 @@ describe('definitions', () => {
     const at = new Date()
 
     const definition = defineTask({
-      internal: true,
       payload: unchecked<{ step: number }>(),
       result: z.object({ status: z.enum(['ok', 'late']) }),
       handler: async (task) => {
@@ -233,7 +245,7 @@ describe('definitions', () => {
       },
     })
 
-    expect(definition.internal).toBeTruthy()
+    expect(definition.switch).toBeUndefined()
   })
 
   test('mix with kinds declared on their own', () => {
@@ -243,12 +255,65 @@ describe('definitions', () => {
         payload: z.object({ n: z.number() }),
         handler: async (task) => taskDone({ n: task.payload.n }),
       }),
-      inner: defineTask({ internal: true, handler: async () => taskDone() }),
+      inner: defineTask({ switch: false, handler: async () => taskDone() }),
     })
 
     expectTypeOf<InferPayloadInput<(typeof mixed)['alone']>>().toEqualTypeOf<{ n: number }>()
 
+    expectTypeOf(mixed.alone.switch).toEqualTypeOf<'mailer'>()
+    expectTypeOf(mixed.inner.switch).toEqualTypeOf<false>()
+
     expect(Object.keys(mixed)).toStrictEqual(['alone', 'inner'])
+  })
+
+  test('say nothing of switches in an application without any', () => {
+    const define = defineTasks()
+
+    const tasks = define({
+      // Nothing but a handler whose types come from here.
+      plain: {
+        handler: async (task) => {
+          expectTypeOf(task.payload).toEqualTypeOf<JsonRecord>()
+
+          return taskDone()
+        },
+      },
+      typed: {
+        payload: z.object({ n: z.number() }),
+        handler: {
+          run: async (task) => {
+            expectTypeOf(task.payload.n).toBeNumber()
+
+            return taskDone()
+          },
+        },
+      },
+    })
+
+    const alone = define({
+      plain: {
+        handler: {
+          run: async (task) => {
+            expectTypeOf(task.payload).toEqualTypeOf<JsonRecord>()
+
+            return taskDone()
+          },
+        },
+      },
+    })
+
+    expectTypeOf<TaskSwitch<typeof tasks>>().toEqualTypeOf<never>()
+    expectTypeOf(alone).toExtend<AnyTaskRegistry>()
+
+    expect([
+      tasks.plain.switch,
+      // @ts-expect-error no switch exists
+      define({ a: { switch: 'mailer', handler: finish } }).a.switch,
+      // @ts-expect-error not a field of a kind
+      define({ a: { handler: finish, retries: 1 } }).a.switch,
+      // @ts-expect-error not a schema
+      define({ a: { handler: finish, payload: 1 } }).a.switch,
+    ]).toStrictEqual([undefined, 'mailer', undefined, undefined])
   })
 
   test('give a class the interface of its kind', () => {
@@ -268,9 +333,153 @@ describe('definitions', () => {
   })
 })
 
+describe('switches', () => {
+  const catalog = defineSwitches({
+    mailer: { description: 'Every e-mail' },
+    crm: { default: 'disabled' },
+  })
+
+  type Key = SwitchKey<typeof catalog>
+
+  test('give their keys to the kinds, without a type argument', () => {
+    const define = defineTasks(catalog)
+
+    const tasks = define({
+      mail: {
+        switch: 'mailer',
+        payload: z.object({ to: z.string() }),
+        result: z.object({ id: z.string() }),
+        handler: async (task) => {
+          expectTypeOf(task.payload.to).toBeString()
+
+          return taskDone({ id: task.payload.to })
+        },
+      },
+      purge: {
+        switch: false,
+        handler: async (task) => {
+          expectTypeOf(task.payload).toEqualTypeOf<JsonRecord>()
+
+          return taskDone()
+        },
+      },
+    })
+
+    expectTypeOf<Key>().toEqualTypeOf<'mailer' | 'crm'>()
+    // Each kind keeps its own, so the registry only has those that are used.
+    expectTypeOf(tasks.mail.switch).toEqualTypeOf<'mailer'>()
+    expectTypeOf(tasks.purge.switch).toEqualTypeOf<false>()
+    expectTypeOf<TaskSwitch<typeof tasks>>().toEqualTypeOf<'mailer'>()
+    expectTypeOf(tasks).toExtend<AnyTaskRegistry>()
+
+    expect([
+      tasks,
+      // @ts-expect-error a typo
+      define({ a: { switch: 'mialer', handler: finish } }),
+      // @ts-expect-error neither a switch nor `false`
+      define({ a: { handler: finish } }),
+      // @ts-expect-error the result does not match its schema
+      define({ a: { switch: false, result: z.string(), handler: async () => taskDone(1) } }),
+    ]).toHaveLength(4)
+  })
+
+  test('go with a transaction and columns when the catalog is named', () => {
+    const tasks = defineTasks<typeof catalog, MemoryTransaction, Extra>(catalog)({
+      mail: {
+        switch: 'crm',
+        handler: {
+          run: async (task) => {
+            expectTypeOf(task.accountId).toEqualTypeOf<string | null>()
+
+            return taskDone()
+          },
+          requeue: async (_task, tx) => {
+            expectTypeOf(tx).toEqualTypeOf<MemoryTransaction>()
+          },
+        },
+      },
+    })
+
+    // Only compiled: the keys would be lost, and a typo with them.
+    const mistake = () =>
+      // @ts-expect-error -- the catalog is not named
+      defineTasks<MemoryTransaction, Extra>(catalog)
+
+    expectTypeOf(tasks.mail.switch).toEqualTypeOf<'crm'>()
+
+    expect(tasks.mail.switch).toBe('crm')
+    expect(mistake).toBeTypeOf('function')
+  })
+
+  test('are named by a kind declared on its own', () => {
+    const inferred = defineTask({ switch: 'mailer', handler: finish })
+    const given = defineTask<undefined, undefined, 'mailer'>({ switch: 'mailer', handler: finish })
+    const none = defineTask({ handler: finish })
+
+    expectTypeOf(inferred.switch).toEqualTypeOf<'mailer'>()
+    expectTypeOf(given.switch).toEqualTypeOf<'mailer'>()
+    expectTypeOf(none.switch).toEqualTypeOf<undefined>()
+
+    expect([
+      inferred.switch,
+      given.switch,
+      none.switch,
+      // @ts-expect-error the switch it was said to have is missing
+      defineTask<undefined, undefined, 'mailer'>({ handler: finish }).switch,
+    ]).toStrictEqual(['mailer', 'mailer', undefined, undefined])
+  })
+
+  test('are changed through a handle only when their store can be written', () => {
+    const service = new OutboxSwitches({ ...catalog, store: createMemorySwitchStore() })
+
+    expectTypeOf(service).toEqualTypeOf<OutboxSwitches<Key, boolean>>()
+    expectTypeOf(service).toExtend<OutboxSwitchesHandle<Key>>()
+
+    // Only compiled.
+    const use = (
+      writable: OutboxSwitchesHandle<Key, true>,
+      readOnly: OutboxSwitchesHandle<Key, false>,
+      either: OutboxSwitchesHandle<Key>,
+    ) => {
+      const reason = 'test'
+
+      if (either.writable) {
+        void either.disable('mailer', { reason })
+      }
+
+      return [
+        writable.enable('mailer', { reason }),
+        writable.disable('crm', { reason }),
+        writable.reset('crm', { reason }),
+        either.get('crm'),
+        readOnly.isEnabled('mailer'),
+        readOnly.fake({ mailer: false }),
+        // @ts-expect-error -- a typo
+        writable.enable('mialer', { reason }),
+        // @ts-expect-error -- no reason
+        writable.enable('mailer', {}),
+        // @ts-expect-error -- a typo
+        readOnly.fake({ mialer: false }),
+        // @ts-expect-error -- a read-only store
+        readOnly.enable('mailer', { reason }),
+        // @ts-expect-error -- a read-only store
+        readOnly.disable('mailer', { reason }),
+        // @ts-expect-error -- a read-only store
+        readOnly.reset('mailer', { reason }),
+        // @ts-expect-error -- nobody asked whether it is writable
+        either.enable('mailer', { reason }),
+      ]
+    }
+
+    expect(use).toBeTypeOf('function')
+    expect(service.writable).toBeTruthy()
+  })
+})
+
 describe('recording', () => {
   const service = new OutboxService({
     registry,
+    switches,
     adapter: createMemoryAdapter<Extra>(),
   })
 
@@ -338,6 +547,7 @@ describe('hooks', () => {
   test('hand what the transaction returned to the hook that follows it', () => {
     const worker = new OutboxWorker({
       registry,
+      switches,
       adapter: createMemoryAdapter<Extra>(),
       hooks: {
         async onSettledInTx(tx, { task }) {
@@ -376,7 +586,7 @@ describe('hooks', () => {
     })
 
     expect(
-      new OutboxWorker({ registry, adapter: createMemoryAdapter<Extra>(), hooks }),
+      new OutboxWorker({ registry, switches, adapter: createMemoryAdapter<Extra>(), hooks }),
     ).toBeInstanceOf(OutboxWorker)
   })
 })
@@ -412,7 +622,7 @@ test('a span reads the columns of the application without a cast', async () => {
     },
   }
 
-  const config = { registry, adapter: createMemoryAdapter<Extra>(), telemetry }
+  const config = { registry, switches, adapter: createMemoryAdapter<Extra>(), telemetry }
   const service = new OutboxService(config)
 
   // Telemetry that only reads the engine's columns suits every outbox.
@@ -421,7 +631,7 @@ test('a span reads the columns of the application without a cast', async () => {
   // Only compiled: this adapter has no `accountId` to give.
   const mistake = () =>
     // @ts-expect-error -- the telemetry reads a column the adapter does not have
-    new OutboxWorker({ registry, adapter: createMemoryAdapter(), telemetry })
+    new OutboxWorker({ registry, switches, adapter: createMemoryAdapter(), telemetry })
 
   await service.record({
     kind: 'mail.send',

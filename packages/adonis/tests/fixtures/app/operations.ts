@@ -5,6 +5,7 @@ import {
   OutboxInbox,
   OutboxOverview,
   OutboxService,
+  OutboxSwitches,
   OutboxWorker,
 } from '@adonis-outbox/core'
 import { inject } from '@adonisjs/core'
@@ -18,5 +19,6 @@ export default class Operations {
     readonly fence: OutboxFence,
     readonly overview: OutboxOverview,
     readonly inbox: OutboxInbox,
+    readonly switches: OutboxSwitches,
   ) {}
 }

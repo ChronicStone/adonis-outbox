@@ -18,7 +18,7 @@ const NOW = new Date('2026-01-02T03:04:05.000Z')
 const message = { consumer: 'stripe', messageId: 'evt_1' } as const
 
 const registry = defineTasks()({
-  receipt: { internal: true, handler: async () => taskDone() },
+  receipt: { handler: async () => taskDone() },
 })
 
 /** An inbox and an outbox over one database in memory. */

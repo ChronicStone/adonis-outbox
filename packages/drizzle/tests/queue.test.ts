@@ -30,9 +30,9 @@ const { adapter, change, countAttempts, countTasks, outbox, rows } = useOutbox(d
 const { db } = database
 
 const registry = defineTasks()({
-  mail: { internal: true, handler: async () => taskDone() },
-  sms: { internal: true, handler: async () => taskDone() },
-  sync: { internal: true, clock: { every: HOUR_MS }, handler: async () => taskDone() },
+  mail: { handler: async () => taskDone() },
+  sms: { handler: async () => taskDone() },
+  sync: { clock: { every: HOUR_MS }, handler: async () => taskDone() },
 })
 
 const { createWorker, overview, service } = outbox(registry)

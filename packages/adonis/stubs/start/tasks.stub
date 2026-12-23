@@ -10,13 +10,12 @@
 | "node ace make:task mail/send", then register it below:
 |
 |   'mail.send': {
-|     internal: true,
 |     payload: vine.create({ to: vine.string().email() }),
 |     handler: lazyHandler(() => import('#tasks/mail/send')),
 |   },
 |
-| A kind that calls the outside world names the switch that can hold it
-| ("switch: 'mailer'"). The others say "internal: true".
+| To hold some kinds while a provider is down, declare switches with
+| "defineSwitches" and give them to "defineTasks".
 |
 */
 import { defineTasks } from 'adonis-outbox'

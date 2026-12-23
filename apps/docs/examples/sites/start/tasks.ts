@@ -1,6 +1,7 @@
 import { defineTasks, lazyHandler, unchecked } from 'adonis-outbox'
+import { switches } from '#start/switches'
 
-export const tasks = defineTasks<'mailer' | 'builds'>()({
+export const tasks = defineTasks(switches)({
   'invoice.send': {
     switch: 'mailer',
     payload: unchecked<{ invoiceId: string }>(),
@@ -12,7 +13,7 @@ export const tasks = defineTasks<'mailer' | 'builds'>()({
     handler: lazyHandler(() => import('#tasks/site/publish')),
   },
   'search.index': {
-    internal: true,
+    switch: false,
     serialKey: 'search',
     payload: unchecked<{ siteId: string }>(),
     handler: lazyHandler(() => import('#tasks/search/index_site')),

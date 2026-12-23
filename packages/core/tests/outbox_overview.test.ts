@@ -1,5 +1,13 @@
 import { expect, test } from 'vite-plus/test'
-import { defineTasks, taskDone, taskFail, taskRetry, taskWait } from '../src/index.js'
+import {
+  createStaticSwitchStore,
+  defineTasks,
+  OutboxSwitches,
+  taskDone,
+  taskFail,
+  taskRetry,
+  taskWait,
+} from '../src/index.js'
 import type { TaskOutcome } from '../src/index.js'
 import { DAY_MS, HOUR_MS, MINUTE_MS, outbox } from './support.js'
 
@@ -11,11 +19,16 @@ const base = { createdBy: 'test' }
 const setup = (outcomes: Record<string, TaskOutcome> = {}) =>
   outbox(
     defineTasks<'mailer'>()({
-      mail: { internal: true, handler: async (task) => outcomes[task.key] ?? taskDone() },
+      mail: { switch: false, handler: async (task) => outcomes[task.key] ?? taskDone() },
       held: { switch: 'mailer', handler: async () => taskDone() },
-      sync: { internal: true, clock: { every: HOUR_MS }, handler: async () => taskDone() },
+      sync: { switch: false, clock: { every: HOUR_MS }, handler: async () => taskDone() },
     }),
-    { switchProvider: { enabledKeys: async () => new Set() } },
+    {
+      switches: new OutboxSwitches({
+        definitions: { mailer: {} },
+        store: createStaticSwitchStore({ mailer: false }),
+      }),
+    },
   )
 
 test('an empty queue has an empty overview', async () => {
@@ -34,7 +47,7 @@ test('an empty queue has an empty overview', async () => {
     },
     oldestDueAt: null,
     failures: [],
-    clocks: [{ kind: 'sync', switch: null, switchEnabled: null, task: null }],
+    clocks: [{ kind: 'sync', switch: null, switchEnabled: null, switchState: null, task: null }],
     hours: [],
     days: [],
   })
@@ -64,6 +77,7 @@ test('counts what runs, waits, is held and failed', async () => {
     held: 1,
     queued: 0,
     switchEnabled: false,
+    switchState: 'disabled',
   })
   expect(report.failures).toMatchObject([{ key: 'bad', code: 'REFUSED', failureCount: 1 }])
   expect(report.clocks).toMatchObject([
@@ -116,7 +130,7 @@ test('reports on a part of the registry when asked', async () => {
   await service.record({ ...base, kind: 'mail', key: 'a' })
 
   const report = await overview.overview({
-    kinds: { sync: { internal: true, clock: { every: HOUR_MS }, handler: async () => taskDone() } },
+    kinds: { sync: { switch: false, clock: { every: HOUR_MS }, handler: async () => taskDone() } },
   })
 
   expect(report.kinds.map(({ kind, registered }) => [kind, registered])).toContainEqual([

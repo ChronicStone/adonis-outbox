@@ -1,7 +1,8 @@
 import { OutboxError } from '@adonis-outbox/core'
-import type { OutboxOverviewReport, OutboxTask } from '@adonis-outbox/core'
+import type { OutboxOverviewReport, OutboxTask, SwitchEffectiveState } from '@adonis-outbox/core'
 import { BaseCommand, flags } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
+import { formatDate, publicSwitch, switchState } from '../switch_report.js'
 
 const isTimeZone = (timeZone: string) => {
   try {
@@ -29,7 +30,10 @@ const age = (since: Date | null, now: Date) => {
   return unit ? `${Math.floor(seconds / unit[1])}${unit[0]}` : `${seconds}s`
 }
 
-/** The report without the payloads and results of the tasks, which may hold personal data. */
+/**
+ * The report without the payloads and results of the tasks, nor why and by whom a switch was changed:
+ * they may hold personal data.
+ */
 const publicReport = (report: OutboxOverviewReport<OutboxTask>) => ({
   ...report,
   failures: report.failures.map((task) => ({
@@ -44,6 +48,11 @@ const publicReport = (report: OutboxOverviewReport<OutboxTask>) => ({
     ...clock,
     nextRunAt: task?.runAt ?? null,
     lastOkAt: task?.lastOkAt ?? null,
+  })),
+  switches: report.switches.map((status) => ({
+    ...publicSwitch(status),
+    held: status.held,
+    running: status.running,
   })),
 })
 
@@ -116,6 +125,8 @@ export default class OutboxStatus extends BaseCommand {
       ].join(', '),
     )
 
+    this.#printSwitches(report.switches)
+
     if (failures.length > 0) {
       const failed = this.ui.table()
 
@@ -139,6 +150,43 @@ export default class OutboxStatus extends BaseCommand {
       this.logger.success('A worker is online')
     } else {
       this.logger.warning('No worker is online. Start one with "node ace outbox:run"')
+    }
+  }
+
+  #printSwitches(switches: OutboxOverviewReport<OutboxTask>['switches']) {
+    if (switches.length === 0) {
+      return
+    }
+
+    const table = this.ui.table()
+
+    table.head(['Switch', 'State', 'Held', 'Running', 'Until', 'Reason'])
+
+    for (const status of switches) {
+      table.row([
+        status.key,
+        switchState(status, this.colors),
+        String(status.held),
+        String(status.running),
+        formatDate(status.until),
+        status.reason ?? '-',
+      ])
+    }
+
+    table.render()
+
+    const keysOf = (state: SwitchEffectiveState) =>
+      switches.flatMap((status) => (status.state === state ? status.key : [])).join(', ')
+
+    const disabled = keysOf('disabled')
+    const unavailable = keysOf('unavailable')
+
+    if (disabled) {
+      this.logger.warning(`Switched off: ${disabled}. The tasks of their kinds stay queued`)
+    }
+
+    if (unavailable) {
+      this.logger.warning(`Switches that cannot be read: ${unavailable}`)
     }
   }
 }

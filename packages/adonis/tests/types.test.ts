@@ -1,4 +1,5 @@
 import type {
+  AnyTaskRegistry,
   DeliveryRunner,
   DeliveryStore,
   MemoryTransaction,
@@ -6,10 +7,17 @@ import type {
   OutboxFence,
   OutboxInbox,
   OutboxService,
+  OutboxSwitchesHandle,
   OutboxTask,
   TaskOutcome,
+  WritableSwitchStore,
 } from '@adonis-outbox/core'
-import { createMemoryAdapter, defineTasks, taskDone } from '@adonis-outbox/core'
+import {
+  createMemoryAdapter,
+  createMemorySwitchStore,
+  defineTasks,
+  taskDone,
+} from '@adonis-outbox/core'
 import type { ContainerBindings, EventsList } from '@adonisjs/core/types'
 import vine from '@vinejs/vine'
 import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
@@ -22,7 +30,7 @@ import type {
   DrizzleDeliveryDefinitionLike,
   InferDrizzleTransaction,
 } from '../src/drizzle.js'
-import { defineConfig, drivers } from '../src/index.js'
+import { defineConfig, defineSwitches, drivers } from '../src/index.js'
 import type { LucidDeliveryDefinition, LucidTransactionLike } from '../src/lucid.js'
 import type {
   InferOutboxConfig,
@@ -32,12 +40,18 @@ import type {
   RegisteredExtraInput,
   RegisteredOutboxInbox,
   RegisteredOutboxService,
+  RegisteredOutboxSwitches,
+  RegisteredSwitchesWritable,
+  RegisteredSwitchKey,
   RegisteredTx,
   TaskHandlerOf,
 } from '../src/types.js'
+import type { outboxSwitches } from '../src/service.js'
 import type { tasks as fixtureTasks } from './fixtures/app/tasks.js'
 
-const tasks = defineTasks<'mailer'>()({
+const switches = defineSwitches({ mailer: {} })
+
+const tasks = defineTasks(switches)({
   'mail.send': {
     switch: 'mailer',
     payload: vine.create({ to: vine.string().email(), copies: vine.number().optional() }),
@@ -45,7 +59,7 @@ const tasks = defineTasks<'mailer'>()({
     handler: async () => taskDone({ messageId: 'a' }),
   },
   'report.build': {
-    internal: true,
+    switch: false,
     payload: z.object({ day: z.coerce.date() }),
     handler: async () => taskDone(),
   },
@@ -54,7 +68,11 @@ const tasks = defineTasks<'mailer'>()({
 const db = {} as NodePgDatabase
 
 test('a configuration holds its tasks, its transaction and its extra columns', () => {
-  const config = defineConfig({ driver: drivers.memory<{ accountId: string | null }>(), tasks })
+  const config = defineConfig({
+    driver: drivers.memory<{ accountId: string | null }>(),
+    tasks,
+    switches: switches.memory(),
+  })
 
   type Types = InferOutboxConfig<typeof config>
 
@@ -67,10 +85,151 @@ test('a configuration holds its tasks, its transaction and its extra columns', (
   expect(config.tasks).toBe(tasks)
 })
 
+type SwitchTypes<TConfig extends { readonly '~types'?: object }> = {
+  [K in 'switchKey' | 'switchesWritable']: InferOutboxConfig<TConfig> extends Record<K, infer TType>
+    ? TType
+    : 'missing'
+}
+
+type SwitchesOf<TConfig extends { readonly '~types'?: object }> =
+  InferOutboxConfig<TConfig> extends {
+    switchKey: infer TKey extends string
+    switchesWritable: infer TWritable extends boolean
+  }
+    ? OutboxSwitchesHandle<TKey, TWritable>
+    : never
+
+test('`switches` is only required by tasks that name one, and must define each of them', () => {
+  const driver = drivers.memory()
+  const plain = defineTasks()({ job: { handler: async () => taskDone() } })
+  const provisioned = defineSwitches({ mailer: {}, crm: { default: 'disabled' }, billing: {} })
+
+  const switched = defineTasks(provisioned)({
+    'mail.send': { switch: 'mailer', handler: async () => taskDone() },
+    'crm.sync': { switch: 'crm', handler: async () => taskDone() },
+    purge: { switch: false, handler: async () => taskDone() },
+  })
+
+  const without = defineConfig({ driver, tasks: plain })
+  const early = defineConfig({ driver, tasks: plain, switches: provisioned.database() })
+  // `billing` has no task yet.
+  const complete = defineConfig({ driver, tasks: switched, switches: provisioned.database() })
+
+  expectTypeOf<SwitchTypes<typeof without>>().toEqualTypeOf<{
+    switchKey: never
+    switchesWritable: false
+  }>()
+  expectTypeOf<SwitchTypes<typeof early>>().toEqualTypeOf<{
+    switchKey: 'billing' | 'crm' | 'mailer'
+    switchesWritable: true
+  }>()
+  expectTypeOf<SwitchTypes<typeof complete>>().toEqualTypeOf<{
+    switchKey: 'billing' | 'crm' | 'mailer'
+    switchesWritable: true
+  }>()
+
+  // @ts-expect-error -- the tasks name switches
+  defineConfig({ driver, tasks: switched })
+  // @ts-expect-error -- the tasks name switches
+  defineConfig({ driver, tasks: switched, switches: undefined })
+  // @ts-expect-error -- `crm` is not defined
+  defineConfig({ driver, tasks: switched, switches: defineSwitches({ mailer: {} }).database() })
+  // @ts-expect-error -- says no store
+  defineConfig({ driver, tasks: switched, switches: provisioned })
+
+  // Its kinds are only known when it runs, and so are their switches.
+  const unknown: AnyTaskRegistry = switched
+
+  expect(defineConfig({ driver, tasks: unknown }).switches).toBeUndefined()
+  expect(complete.switches?.definitions).toBe(provisioned.definitions)
+})
+
+test('switches can only be changed where their store can be written', () => {
+  const driver = drivers.memory()
+  const input = { reason: 'outage' }
+  const inProduction: boolean = [true, false].length > 1
+  const store: WritableSwitchStore = createMemorySwitchStore()
+
+  const database = defineConfig({ driver, tasks, switches: switches.database() })
+  const env = defineConfig({ driver, tasks, switches: switches.env({ mailer: '1' }) })
+  const fixed = defineConfig({ driver, tasks, switches: switches.static({ mailer: true }) })
+  const readOnly = defineConfig({ driver, tasks, switches: switches.custom(() => store) })
+
+  const writable = defineConfig({
+    driver,
+    tasks,
+    switches: switches.custom(async () => store, { writable: true }),
+  })
+
+  const either = defineConfig({
+    driver,
+    tasks,
+    switches: inProduction ? switches.database() : switches.env({ mailer: '1' }),
+  })
+
+  expectTypeOf<SwitchTypes<typeof writable>>().toEqualTypeOf<SwitchTypes<typeof database>>()
+  expectTypeOf<SwitchTypes<typeof either>>().toEqualTypeOf<{
+    switchKey: 'mailer'
+    switchesWritable: boolean
+  }>()
+
+  // @ts-expect-error -- no such switch
+  switches.env({ crm: '1' })
+  // @ts-expect-error -- no such switch
+  switches.static({ crm: true })
+  // @ts-expect-error -- no such switch
+  switches.memory({ crm: true })
+  // @ts-expect-error -- cannot write
+  switches.custom(() => ({ read: async () => new Map() }), { writable: true })
+  // @ts-expect-error -- not a store
+  switches.custom(() => ({ enabledKeys: async () => new Set() }))
+
+  // Only compiled: each mistake must be refused.
+  const operate = async (given: {
+    database: SwitchesOf<typeof database>
+    env: SwitchesOf<typeof env>
+    fixed: SwitchesOf<typeof fixed>
+    readOnly: SwitchesOf<typeof readOnly>
+    either: SwitchesOf<typeof either>
+  }) => {
+    await given.database.disable('mailer', input)
+    await given.env.isEnabled('mailer')
+    // @ts-expect-error -- no such switch
+    await given.database.disable('crm', input)
+    // @ts-expect-error -- needs a reason
+    await given.database.disable('mailer', {})
+    // @ts-expect-error -- read-only
+    await given.env.disable('mailer', input)
+    // @ts-expect-error -- read-only
+    await given.fixed.enable('mailer', input)
+    // @ts-expect-error -- read-only, as it was not said to be writable
+    await given.readOnly.reset('mailer', input)
+    // @ts-expect-error -- not known before `writable` is checked
+    await given.either.disable('mailer', input)
+
+    if (given.either.writable) {
+      await given.either.disable('mailer', input)
+    }
+  }
+
+  expect(operate).toBeTypeOf('function')
+  expect(either.switches?.definitions).toBe(switches.definitions)
+})
+
 test('the Drizzle driver gives the transaction of the database and the columns of the schema', () => {
   const schema = createOutboxSchema({ extraTaskColumns: { accountId: text().notNull() } })
-  const config = defineConfig({ driver: drivers.drizzle({ db: async () => db, schema }), tasks })
-  const direct = defineConfig({ driver: drivers.drizzle({ db, schema }), tasks })
+
+  const config = defineConfig({
+    driver: drivers.drizzle({ db: async () => db, schema }),
+    tasks,
+    switches: switches.memory(),
+  })
+
+  const direct = defineConfig({
+    driver: drivers.drizzle({ db, schema }),
+    tasks,
+    switches: switches.memory(),
+  })
 
   type Types = InferOutboxConfig<typeof config>
 
@@ -99,6 +258,7 @@ test('the Lucid driver reads the columns given to the migration', () => {
       filterColumns: { accountIds: 'accountId' },
     }),
     tasks,
+    switches: switches.memory(),
   })
 
   type Types = InferOutboxConfig<typeof config>
@@ -132,7 +292,11 @@ test('a custom driver keeps the types of its adapter', () => {
     { sites?: string[] }
   > = createMemoryAdapter() as any
 
-  const config = defineConfig({ driver: drivers.custom(() => ({ adapter })), tasks })
+  const config = defineConfig({
+    driver: drivers.custom(() => ({ adapter })),
+    tasks,
+    switches: switches.memory(),
+  })
 
   type Types = InferOutboxConfig<typeof config>
 
@@ -148,6 +312,7 @@ test('hooks and lanes only know the kinds of the tasks', () => {
   const config = defineConfig({
     driver: drivers.memory<{ accountId: string | null }>(),
     tasks,
+    switches: switches.memory(),
     hooks: {
       onSettledInTx: async (tx, { task }) => {
         expectTypeOf(tx).toEqualTypeOf<MemoryTransaction>()
@@ -172,6 +337,7 @@ test('hooks and lanes only know the kinds of the tasks', () => {
   defineConfig({
     driver: drivers.memory(),
     tasks,
+    switches: switches.memory(),
     // @ts-expect-error -- no such kind
     lanes: { mails: { kinds: ['mail.nope'] } },
   })
@@ -183,6 +349,7 @@ test('telemetry reads the columns of the driver without a cast', () => {
   const config = defineConfig({
     driver: drivers.memory<{ accountId: string | null }>(),
     tasks,
+    switches: switches.memory(),
     telemetry: {
       runInSpan: async ({ task }, run) => {
         expectTypeOf(task.accountId).toEqualTypeOf<string | null>()
@@ -195,6 +362,7 @@ test('telemetry reads the columns of the driver without a cast', () => {
   const built = defineConfig({
     driver: drivers.memory<{ accountId: string | null }>(),
     tasks,
+    switches: switches.memory(),
     telemetry: async () => ({
       runInSpan: async ({ task }, run) => {
         expectTypeOf(task.accountId).toEqualTypeOf<string | null>()
@@ -247,6 +415,7 @@ test('a delivery runner takes the definition of the driver, and its transaction'
   const drizzleConfig = defineConfig({
     driver: drivers.drizzle({ db, schema: createOutboxSchema() }),
     tasks,
+    switches: switches.memory(),
     delivery: {
       mayHaveLeft: (cause) => cause instanceof TypeError,
       onMessageSent: ({ definition, name }) => {
@@ -256,8 +425,14 @@ test('a delivery runner takes the definition of the driver, and its transaction'
     },
   })
 
-  const lucidConfig = defineConfig({ driver: drivers.lucid(), tasks })
-  const memoryConfig = defineConfig({ driver: drivers.memory(), tasks })
+  const lucidConfig = defineConfig({ driver: drivers.lucid(), tasks, switches: switches.memory() })
+
+  const memoryConfig = defineConfig({
+    driver: drivers.memory(),
+    tasks,
+    switches: switches.memory(),
+  })
+
   const adapter = createMemoryAdapter()
 
   const customConfig = defineConfig({
@@ -266,9 +441,14 @@ test('a delivery runner takes the definition of the driver, and its transaction'
       createDeliveryStore: (_: { site: string }): DeliveryStore<MemoryTransaction> => ({}) as any,
     })),
     tasks,
+    switches: switches.memory(),
   })
 
-  const bareConfig = defineConfig({ driver: drivers.custom(() => ({ adapter })), tasks })
+  const bareConfig = defineConfig({
+    driver: drivers.custom(() => ({ adapter })),
+    tasks,
+    switches: switches.memory(),
+  })
 
   expectTypeOf<
     InferOutboxConfig<typeof drizzleConfig>['delivery']
@@ -357,6 +537,13 @@ test('the registered configuration types the services, the handlers and the even
   expectTypeOf<ContainerBindings['outbox.fence']>().toEqualTypeOf<OutboxFence>()
   expectTypeOf<ContainerBindings['outbox.inbox']>().toEqualTypeOf<RegisteredOutboxInbox>()
   expectTypeOf<RegisteredOutboxInbox>().toEqualTypeOf<OutboxInbox<MemoryTransaction>>()
+  expectTypeOf<ContainerBindings['outbox.switches']>().toEqualTypeOf<RegisteredOutboxSwitches>()
+  expectTypeOf<typeof outboxSwitches>().toEqualTypeOf<
+    OutboxSwitchesHandle<'crm' | 'mailer', true>
+  >()
+  expectTypeOf<RegisteredSwitchKey>().toEqualTypeOf<'crm' | 'mailer'>()
+  expectTypeOf<RegisteredSwitchesWritable>().toEqualTypeOf<true>()
+  expectTypeOf<EventsList['outbox:switch:changed']['key']>().toEqualTypeOf<'crm' | 'mailer'>()
   expectTypeOf<RegisteredTx>().toEqualTypeOf<MemoryTransaction>()
   expectTypeOf<RegisteredExtraInput>().toEqualTypeOf<Partial<{ accountId: string | null }>>()
 

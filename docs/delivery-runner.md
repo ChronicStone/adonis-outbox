@@ -162,6 +162,8 @@ Insert the delivery row and record its task in the same transaction as the invoi
 
 A run ends early when its claim expires or its task is stopped. The messages it never tried are counted in `run.remaining`, not in `run.failed`. If it reached nobody at all, the task spends a retry, so that a plan that is always too slow ends up as a failure someone sees.
 
+When the provider is down, disable the [switch](./getting-started.md#hold-tasks-with-switches) of the kind: its deliveries then wait as `PLANNED` instead of ending as `FAILED`.
+
 An uncertain delivery needs a person. They check with the provider, then either ignore the task or requeue it:
 
 ```ts

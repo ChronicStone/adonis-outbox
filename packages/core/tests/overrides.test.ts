@@ -1,8 +1,10 @@
 import { describe, expect, expectTypeOf, test } from 'vite-plus/test'
 import {
   createMemoryAdapter,
+  createStaticSwitchStore,
   defineTasks,
   OutboxService,
+  OutboxSwitches,
   OutboxTransactionRequiredError,
   OutboxWorker,
   taskDone,
@@ -14,8 +16,8 @@ import { deferred, loggingTelemetry, outbox, recordingTelemetry, until } from '.
 const base = { createdBy: 'test' }
 const handler = async () => taskDone()
 
-const mail = defineTasks()({ mail: { internal: true, handler } })
-const photos = defineTasks()({ photo: { internal: true, handler } })
+const mail = defineTasks()({ mail: { handler } })
+const photos = defineTasks()({ photo: { handler } })
 
 describe('outbox.with', () => {
   test('shares everything but what it is given', async () => {
@@ -31,7 +33,7 @@ describe('outbox.with', () => {
     }
 
     const { adapter, service } = outbox(
-      { mail: { internal: true, handler: SendMail } },
+      { mail: { handler: SendMail } },
       {
         telemetry: { ...telemetry, getCorrelationId: () => 'trace' },
         resolveHandler: (constructor) => {
@@ -42,7 +44,7 @@ describe('outbox.with', () => {
       },
     )
 
-    const scoped = service.with({ registry: { letter: { internal: true, handler: SendMail } } })
+    const scoped = service.with({ registry: { letter: { handler: SendMail } } })
     const { id } = await scoped.record({ ...base, kind: 'letter', key: '1' })
 
     await scoped.cancel({ taskId: id, reason: 'x' })
@@ -103,6 +105,13 @@ describe('outbox.with', () => {
   })
 })
 
+/** The switch of `mail`, on or off for good. */
+const switches = (enabled: boolean) =>
+  new OutboxSwitches({
+    definitions: { mail: {} },
+    store: createStaticSwitchStore({ mail: enabled }),
+  })
+
 describe('outboxWorker.with', () => {
   test('shares everything but what it is given, and has a name of its own', async () => {
     const settled: string[] = []
@@ -143,7 +152,7 @@ describe('outboxWorker.with', () => {
     }
 
     const { service, worker, only } = outbox(
-      defineTasks()({
+      defineTasks<'mail'>()({
         mail: {
           switch: 'mail',
           handler: async () => taskRetry({ code: 'DOWN' }),
@@ -152,7 +161,7 @@ describe('outboxWorker.with', () => {
       {
         hooks: { onSettled: hookOf('shared') },
         options: { notifyChannel: 'jobs' },
-        switchProvider: { enabledKeys: async () => new Set() },
+        switches: switches(false),
       },
     )
 
@@ -166,7 +175,7 @@ describe('outboxWorker.with', () => {
       .with({
         hooks: { onSettled: hookOf('scoped') },
         options: { retryLadderMs: [] },
-        switchProvider: { enabledKeys: async () => new Set(['mail']) },
+        switches: switches(true),
       })
       .processDue()
 
@@ -210,7 +219,6 @@ describe('outboxWorker.with', () => {
     const { service, worker, only } = outbox(
       defineTasks()({
         mail: {
-          internal: true,
           handler: async () => {
             await gate.promise
 

@@ -760,7 +760,6 @@ describe('a delivery run by a task', () => {
     outbox(
       defineTasks<never, TestTx>()({
         survey: {
-          internal: true,
           handler: {
             run: async (task, { signal }) =>
               deliveryTaskOutcome(
@@ -932,7 +931,7 @@ test('finds the deliveries whose task was lost, by the table and by the plan', a
 /** An outbox that makes its delivery stores from their definitions, as the driver does. */
 const buildingOutbox = () =>
   new OutboxService({
-    registry: defineTasks()({ letter: { internal: true, handler: async () => taskDone() } }),
+    registry: defineTasks()({ letter: { handler: async () => taskDone() } }),
     adapter,
     createDeliveryStore: (definition: DrizzleDeliveryDefinitionLike) =>
       createDrizzleDeliveryStore({

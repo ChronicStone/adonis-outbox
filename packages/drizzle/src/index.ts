@@ -24,8 +24,11 @@ export type {
   OutboxInboxTable,
   OutboxSchema,
   OutboxSchemaOptions,
+  OutboxSwitchTable,
   OutboxTable,
   OutboxTaskStateEnum,
 } from './schema.js'
+
+export * from './switch_store.js'
 
 export type * from './types.js'

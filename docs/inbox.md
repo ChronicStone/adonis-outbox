@@ -134,7 +134,6 @@ import { defineTasks, lazyHandler } from 'adonis-outbox'
 
 export const tasks = defineTasks()({
   'inbox.purge': {
-    internal: true,
     clock: { dailyAt: '03:00', timeZone: 'Europe/Paris' },
     handler: lazyHandler(() => import('#tasks/inbox/purge')),
   },
@@ -163,7 +162,7 @@ A message delivered again after it was deleted runs again, so keep them longer t
 
 The inbox is one more table, `outbox_inbox`. An app that does not use it does not need it: everything else works without the table.
 
-**Drizzle.** Export `inbox` with the other tables of `database/outbox_schema.ts`, then run `drizzle-kit generate` and `drizzle-kit migrate`.
+**Drizzle.** Export `inbox` with the other tables of `database/outbox_schema.ts`, then run `drizzle-kit generate` and `drizzle-kit migrate`. If you use `switches.database()`, keep its `switches` in the list.
 
 ```ts
 // database/outbox_schema.ts
@@ -175,7 +174,7 @@ export const { tasks, taskAttempts, taskWorkers, inbox, taskStateEnum, taskAttem
   outboxSchema
 ```
 
-**Lucid.** Call `createOutboxTables` in a new migration, with the options of the first one. It leaves the tables that exist as they are and adds the one that is missing. Do not call `dropOutboxTables` in its `down`: that would drop your tasks too.
+**Lucid.** Call `createOutboxTables` in a new migration, with the options of the first one. It leaves the tables that exist as they are and adds the ones that are missing: this one, and `outbox_switch` if you do not have it, which stays empty until you use [`switches.database()`](./lucid.md#keep-the-switches-in-the-database). Do not call `dropOutboxTables` in its `down`: that would drop your tasks too.
 
 ```ts
 import { BaseSchema } from '@adonisjs/lucid/schema'

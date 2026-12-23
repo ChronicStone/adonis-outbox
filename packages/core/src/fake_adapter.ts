@@ -17,5 +17,5 @@ export const fakeAdapter = (memory: MemoryAdapter<any, any>, replaced: AnyAdapte
   isTransaction: (tx) => tx instanceof MemoryTransaction || (replaced.isTransaction?.(tx) ?? true),
   insertTasks: (input, tx) => memory.insertTasks(input, ownTransaction(tx)),
   releaseTasks: (input, tx) => memory.releaseTasks(input, ownTransaction(tx)),
-  notify: (channel, tx) => memory.notify(channel, ownTransaction(tx)),
+  notify: (channel, tx, payload) => memory.notify(channel, ownTransaction(tx), payload),
 })
