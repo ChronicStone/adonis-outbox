@@ -503,10 +503,12 @@ export class OutboxWorker<
         break
       }
 
+      const syntheticNow = options.now !== undefined
       const now = options.now ?? new Date()
 
       const kinds = await this.enabledKinds(candidates, {
-        fresh: direct && processed === 0,
+        cache: !syntheticNow,
+        fresh: syntheticNow || (direct && processed === 0),
         throwOnError: direct,
         now,
       })
@@ -838,7 +840,7 @@ export class OutboxWorker<
    */
   private async enabledKinds(
     kinds: string[],
-    options: { fresh: boolean; throwOnError: boolean; now: Date },
+    options: { cache?: boolean; fresh: boolean; throwOnError: boolean; now: Date },
   ) {
     const keys = kinds.flatMap((kind) => switchKeyOf(this.registry[kind]) ?? [])
 
@@ -868,7 +870,21 @@ export class OutboxWorker<
   }
 
   /** What the switches say, from the cache unless `fresh`. Never throws. */
-  private async readSwitches(options: { fresh: boolean; now: Date }): Promise<SwitchReading> {
+  private async readSwitches(options: {
+    cache?: boolean
+    fresh: boolean
+    now: Date
+  }): Promise<SwitchReading> {
+    const cache = options.cache ?? true
+
+    if (!cache) {
+      return await this.readSwitchStore({
+        cache: false,
+        generation: this.switchGeneration,
+        now: options.now,
+      })
+    }
+
     if (!options.fresh) {
       if (this.switchCache && Date.now() < this.switchCache.expiresAt) {
         return this.switchCache
@@ -882,7 +898,11 @@ export class OutboxWorker<
 
     this.forgetSwitches()
 
-    const read = this.readSwitchStore({ generation: this.switchGeneration, now: options.now })
+    const read = this.readSwitchStore({
+      cache: true,
+      generation: this.switchGeneration,
+      now: options.now,
+    })
 
     this.switchRead = read
 
@@ -895,10 +915,13 @@ export class OutboxWorker<
     }
   }
 
-  private async readSwitchStore(input: { generation: number; now: Date }): Promise<SwitchReading> {
-    const { generation, now } = input
+  private async readSwitchStore(input: {
+    cache: boolean
+    generation: number
+    now: Date
+  }): Promise<SwitchReading> {
+    const { cache, generation, now } = input
     const { switches, options } = this.config
-    const startedAt = Date.now()
 
     const { statuses, error } =
       switches && this.switchKeys.length > 0
@@ -909,7 +932,7 @@ export class OutboxWorker<
           })
         : { statuses: [], error: null }
 
-    const isCurrent = generation === this.switchGeneration
+    const isCurrent = cache && generation === this.switchGeneration
 
     const used = statuses.map((status) =>
       isRead(status) || options.switchOnError === 'hold'
@@ -917,9 +940,9 @@ export class OutboxWorker<
         : (this.lastKnown.get(status.key) ?? status),
     )
 
-    // A timed override that ends is read again then, and not once the cache is over.
+    // A timed override that ends is read again at its wall-clock deadline, not once the cache is over.
     const ends = used.flatMap(({ until }) =>
-      until !== null && until > now ? [startedAt + until.getTime() - now.getTime()] : [],
+      until !== null && until > now ? [until.getTime()] : [],
     )
 
     // A failure is remembered whatever `switchCacheMs` says: a store that hangs would otherwise
