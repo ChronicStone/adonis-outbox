@@ -8,7 +8,7 @@ const ENDS = [
 
 <template>
   <DiagramFrame
-    label="The runner claims a planned delivery as PROCESSING, then marks it DELIVERY_UNCERTAIN in Postgres before it calls send(). If the provider accepts, the delivery is SENT. If it refuses, nothing left and the delivery is retried. After a timeout or a crash, the mark stays and the message is held for an operator."
+    label="The runner saves DELIVERY_UNCERTAIN before it contacts the provider. A confirmed send becomes SENT. A confirmed rejection allows a retry. A timeout or crash leaves the message for review."
     wide="760 232"
     narrow="326 556"
   >
@@ -66,9 +66,9 @@ const ENDS = [
         code
       />
     </template>
-    The mark is written first, so a crash or a timeout leaves it in place. A held message is never
-    sent again by itself: it waits for an operator. <code>mayHaveLeft</code> tells a refusal from a
-    silence.
+    The runner saves a marker before sending. If the provider times out, the marker remains. Only
+    return <code>false</code> from <code>mayHaveLeft</code> when you know the provider rejected the
+    request.
   </DiagramFrame>
 </template>
 

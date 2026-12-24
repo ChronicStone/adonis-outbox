@@ -1,10 +1,10 @@
 # Use an existing task table
 
-Your app may already have its own task table in Postgres, with a worker written by hand. This guide puts `adonis-outbox` on those tables: they keep their names, their rows, and the columns and foreign keys you added.
+This guide follows an app that already has a Drizzle schema and a worker. It maps the existing tables to adonis-outbox, then shows how to replace the worker without losing queued work.
 
-It takes a `task` table with one attempt per run in `task_attempt` and one row per worker in `task_worker`. If a column of yours has another name than the engine's, rename it first. The [Drizzle guide](./drizzle.md) has every schema option.
+The example uses `task` for the queue, `task_attempt` for run history and `task_worker` for worker presence. Compare your schema with the [Drizzle definitions](https://adonis-outbox.chronicstone.dev/database/drizzle) before starting. Built-in fields use camelCase, so a column named `run_at` needs a migration to `"runAt"`. Coordinate any rename with code that still reads the old name.
 
-A test in this repository creates such tables with their own SQL, describes them with the schema below, and checks that both are the same down to each index: [`custom_schema.test.ts`](../packages/drizzle/tests/custom_schema.test.ts).
+The repository’s [schema compatibility test](https://github.com/ChronicStone/adonis-outbox/blob/main/packages/drizzle/tests/custom_schema.test.ts) creates these tables from SQL and checks the resulting schema and indexes against the definitions below.
 
 ## 1. Install
 
@@ -12,7 +12,7 @@ A test in this repository creates such tables with their own SQL, describes them
 bun add adonis-outbox
 ```
 
-Register it in `adonisrc.ts` by hand. `node ace configure` would add the files of a new app.
+Register the provider and commands manually in `adonisrc.ts`. This avoids generating a second set of schema files for tables you already have.
 
 ```ts
 import { defineConfig } from '@adonisjs/core/app'
@@ -25,7 +25,7 @@ export default defineConfig({
 
 ## 2. Describe the tables
 
-Replace your own table definitions with this one, and keep exporting the names your app imports.
+Replace the original definitions with a mapping to the same tables. Keep the existing export names so the rest of the app can keep its imports.
 
 ```ts
 // database/outbox_schema.ts
@@ -46,7 +46,7 @@ export const outboxSchema = createOutboxSchema({
   extraTaskIndexes: (table) => [
     index('task_org_created_idx').on(table.orgId, table.createdAt),
     index('task_site_created_idx').on(table.siteId, table.createdAt),
-    // For a reader that pages through what changed, by time then id.
+    // Page through changes by timestamp, then ID.
     index('task_updated_id_text_idx').on(table.updatedAt, sql`(${table.id}::text)`),
   ],
   actorColumnName: 'actorUserId',
@@ -54,7 +54,7 @@ export const outboxSchema = createOutboxSchema({
     actorUserId: text().references(() => users.id, { onDelete: 'set null' }),
   },
   extraWorkerColumns: {
-    // Only the old workers read it. Dropped in step 7.
+    // Keep this column for older workers until step 7.
     builder: boolean().notNull().default(false),
   },
 })
@@ -63,16 +63,16 @@ export const { tasks, taskAttempts, taskWorkers, taskStateEnum, taskAttemptOutco
   outboxSchema
 ```
 
-- `inbox`, the table of [`OutboxInbox`](./inbox.md), and `switches`, the one of `switches.database()`, are left out of the exports here, so drizzle-kit does not create them. Nothing else needs them. Export each the day you use it.
-- `idDefault` keeps your ids as they are. `uuidv7()` is built into Postgres 18.
-- `actorColumnName` names the column of the operator, and `extraAttemptColumns` gives it its foreign key. The adapter also has an `actorColumn` option, for a schema you cannot change. It leaves a default `actorId` column in the Drizzle table, which drizzle-kit would then want to create.
-- Index names start with the name of their table: `task_due_idx`, `task_live_key_unique`. Rename an index of yours that does the same job instead of keeping both.
+- The example leaves `inbox` and `switches` out of the exports. Add `inbox` to process [incoming messages](./inbox.md) or `switches` to [store overrides in Postgres](#move-them-to-the-database).
+- Match `idDefault` to your existing ID generator. The example uses Postgres 18’s `uuidv7()`.
+- Set `actorColumnName` to the existing operator ID column. Use `extraAttemptColumns` to preserve its foreign key. Setting only the adapter’s `actorColumn` leaves `actorId` in the schema, so Drizzle Kit may try to create an extra column.
+- Match the generated index names, such as `task_due_idx` and `task_live_key_unique`. Rename equivalent indexes to avoid maintaining duplicates.
 
-Then run `drizzle-kit generate` and read the migration. It should only add what your tables lack. If it drops or changes a column, correct the schema, not the database.
+Run `drizzle-kit generate` and inspect the SQL before applying it. If the migration drops data or changes a column unexpectedly, correct the schema mapping and regenerate.
 
 ## 3. Turn a worker flag into lanes
 
-Workers announce a list of [lanes](./worker-lanes.md). An app with one special worker often has a boolean in its place, here `builder`. The generated migration adds `lanes`, which is the first statement here. Add the others to it by hand, to keep both columns in step while old and new workers run side by side:
+In this app a `builder` flag identifies workers that can build sites. New workers announce a list of [lanes](https://adonis-outbox.chronicstone.dev/reliability/worker-lanes) instead. Keep both representations in sync while the two versions coexist. Drizzle Kit generates the first statement. Add the rest to the same migration.
 
 ```sql
 ALTER TABLE "task_worker" ADD COLUMN "lanes" text[] DEFAULT '{}'::text[] NOT NULL;
@@ -95,20 +95,20 @@ CREATE TRIGGER task_worker_sync_lanes BEFORE INSERT OR UPDATE ON "task_worker"
 UPDATE "task_worker" SET "lanes" = '{builds}' WHERE "builder";
 ```
 
-An old builder then counts as online for the new workers that defer to the `builds` lane, and a new one for the old workers that read the flag. Without the trigger, neither side sees the other's builder, and a general worker may take a build it should have left alone.
+The trigger lets new workers recognize an old builder in the `builds` lane and lets old workers recognize a new builder through the flag. Without it, a general worker might start a build even though a dedicated worker is online.
 
-Old workers do not mind the new column, so this migration can ship ahead of the rest. If you have no such flag, only the first statement applies.
+Deploy this migration while the old workers are running. If your workers have no equivalent flag, you only need the new column.
 
 ## 4. Declare the switches and the tasks
 
-If feature flags of yours already stop some kinds of work, declare them as switches, under the same names:
+Declare your existing feature flags as switches so old and new workers use the same controls during deployment.
 
 ```ts
 // start/switches.ts
 import { defineSwitches } from 'adonis-outbox'
 
 export const switches = defineSwitches({
-  mailer: { description: 'Every e-mail' },
+  mailer: { description: 'All outgoing email' },
   builds: { description: 'Every site build' },
 })
 ```
@@ -137,9 +137,9 @@ export const tasks = defineTasks<
     handler: lazyHandler(() => import('#tasks/site/publish')),
   },
   'search.index': {
-    // Nothing holds it.
+    // Run even when integrations are paused.
     switch: false,
-    // One at a time, unless a record says otherwise.
+    // Serialize builds unless a task overrides the key.
     serialKey: 'search',
     payload: unchecked<{ siteId: string }>(),
     handler: lazyHandler(() => import('#tasks/search/index_site')),
@@ -147,10 +147,10 @@ export const tasks = defineTasks<
 })
 ```
 
-- Without feature flags, leave the switches out: `defineTasks<never, Transaction, Columns>()`, and no `switch` on any kind.
-- `unchecked<T>()` types a payload without checking it, so the rows already in the queue keep running. Replace it with a real schema once the queue only holds payloads that match.
-- `InferOutboxExtraColumns` gives your own columns to handlers written in the registry.
-- `lazyHandler` lets a handler class be typed from this registry, with `TaskHandlerOf<'invoice.send'>`. It also marks the function as a loader. Without the mark, the engine reads the source of the function: it recognises a bare `() => import(...)`, and what Vite, Bun, esbuild, TypeScript, Babel and SWC make of one. A build that drops sources, such as `bun build --compile --aot --no-compile-function-source`, leaves nothing to read, and the `requeue` and `abandon` of an unmarked loader are then skipped until the process has run it once.
+- If you don’t use feature flags, pass `never` as the catalog type and omit `switch` from the task definitions.
+- Use `unchecked<T>()` only if you trust the stored payloads. It supplies types without runtime validation. Add a schema once you’ve verified that the queued rows match it.
+- Use `InferOutboxExtraColumns` to expose your application columns to inline handlers.
+- Wrap class imports with [`lazyHandler`](https://adonis-outbox.chronicstone.dev/core/tasks#lazyhandler) to avoid circular types and make `requeue` and `abandon` available before the first run.
 
 ## 5. Configure the engine
 
@@ -192,16 +192,16 @@ declare module 'adonis-outbox' {
 }
 ```
 
-- `notifyChannel` takes the channel your app already notifies. With another one, a task recorded by the old version waits for the next poll of the new workers, a second later, and the other way round.
-- `listenApplicationName` is what `pg_stat_activity` shows for the `LISTEN` connection of a worker, if your monitoring looks for a name.
-- `stickyPayloadKeys` lists the payload keys that a task keeps when a new record merges into it. The default is `accepted` and `refused`, the marks of `outbox.accept()` and `refuse()`. Your list replaces it, so repeat both and add the marks your handlers write themselves, here `writeStarted`.
-- `conflictMergeColumns` lists your columns that a record merged into a live task may change. Here a new `notifyUserId` replaces the old one, and a missing one does not.
+- Set `notifyChannel` to the channel your old workers use. Otherwise each version has to wait for its next poll to discover work recorded by the other.
+- Keep `listenApplicationName` consistent if your monitoring identifies workers by name in `pg_stat_activity`.
+- Preserve any payload fields that must survive a merge with `stickyPayloadKeys`. Your list replaces the defaults, so include `accepted` and `refused` alongside application markers such as `writeStarted`.
+- List the custom columns a merge may update in `conflictMergeColumns`. Here a new `notifyUserId` replaces the old value only when supplied.
 
-Check the [defaults](../packages/core/src/constants.ts) against your own worker too: retry ladder, lease, heartbeat, concurrency, retention.
+Compare your worker’s retry delays, lease, heartbeat, concurrency and retention settings with the [package defaults](https://github.com/ChronicStone/adonis-outbox/blob/main/packages/core/src/constants.ts).
 
 ### Keep your own switches
 
-`switches.custom` loads a class of yours, which the container builds:
+Use `switches.custom` to load a store that reads the existing flags. The AdonisJS container builds the class and injects its dependencies.
 
 ```ts
 // app/services/outbox_switch_store.ts
@@ -216,7 +216,7 @@ export default class OutboxSwitchStore implements SwitchStore {
   constructor(private readonly features: FeatureFlags) {}
 
   async read(keys: readonly string[]) {
-    // A method of your own service: the names of the flags that are on.
+    // Read the enabled keys from your feature flag service.
     const enabled = await this.features.enabledKeys()
 
     return new Map(keys.map((key) => [key, enabled.has(key)]))
@@ -224,12 +224,12 @@ export default class OutboxSwitchStore implements SwitchStore {
 }
 ```
 
-- `read` answers for every key it is given, with `true`, `false` or `'default'`. A key it leaves out counts as unavailable, and its tasks are held.
-- `source` is what `node ace outbox:switches` shows. Left out, it is `custom`.
-- The class is loaded when the app boots, and the config does not read its types. So it can use services that are typed by the outbox: TypeScript sees no circle, and there is no return type to write by hand.
-- While the app builds it, the outbox waits for it. Neither the store nor what it injects may import `adonis-outbox/service`, or ask the container for the outbox.
+- Return `true`, `false` or `'default'` for every key requested by `read`. Missing keys count as unavailable.
+- Set `source` to identify this store in `node ace outbox:switches`. The default label is `custom`.
+- Importing the class lazily lets the config load without depending on the types of its injected services.
+- The store must finish loading before the outbox starts. Importing `adonis-outbox/service` or resolving the outbox from inside the store would create a startup cycle.
 
-A worker trusts what it read for five seconds. To have a flag count at once, call `refresh()` after your app changed it. It wakes the workers that have a `listenUrl`:
+After your app changes a flag, call `refresh()` to notify listening workers. Other workers refresh when their cache expires after five seconds by default.
 
 ```ts
 // app/controllers/feature_flags_controller.ts
@@ -251,13 +251,13 @@ export default class FeatureFlagsController {
 }
 ```
 
-The switches are read-only for the outbox: your app goes on changing them its own way. To change them with `outboxSwitches.disable` and `node ace outbox:switch:disable` too, implement `WritableSwitchStore` and say so in the config, with `switches.custom(() => import('#services/outbox_switch_store'), { writable: true })`. Its `write(key, change)` stores the change and returns the record as it is now. When `change.ifRevision` is given and is not the current `revision`, it throws an `OutboxError` with the code `E_SWITCH_CONFLICT`. The check and the write must be one atomic step. The workers are then told by themselves, without `refresh()`.
+By default your admin page remains responsible for writes. To allow changes through `outboxSwitches.disable` and Ace as well, implement `WritableSwitchStore` and pass `{ writable: true }` to `switches.custom`.
 
 ### Move them to the database
 
-You can also leave your flags for the table of the package, now or later:
+To replace your existing flag store with the built-in switch table, migrate the overrides before changing the worker config.
 
-1. Add `switches` to the exports of `database/outbox_schema.ts`, then generate and run the migration. It only creates `outbox_switch`. `tableNames: { switches: 'task_switch' }` gives it another name.
+1. **Create the table.** Export `switches` from `database/outbox_schema.ts` and generate a migration. Set `tableNames: { switches: 'task_switch' }` if you need a custom name.
 
    ```sql
    CREATE TABLE "outbox_switch" (
@@ -271,13 +271,13 @@ You can also leave your flags for the table of the package, now or later:
    );
    ```
 
-2. Copy the flags that are off. A switch without a row follows its default, which is on:
+2. **Copy existing overrides.** This example assumes every switch defaults to enabled, so only disabled flags need a row.
 
    ```sql
    INSERT INTO "outbox_switch" ("key", "enabled", "reason") VALUES ('builds', false, 'Copied from the feature flags');
    ```
 
-3. Write `switches: switches.database()` in `config/outbox.ts`, and deploy. Ship the migration first: without the table, the switches cannot be read, and every kind that has one is held.
+3. **Switch backends.** Apply the migration before deploying `switches: switches.database()` in `config/outbox.ts`. With the default outage policy, workers pause affected tasks if they can’t read the table.
 
 ## 6. Replace the calls
 
@@ -292,9 +292,9 @@ You can also leave your flags for the table of the package, now or later:
 | Notify people when a task fails             | The `onSettledInTx` and `onReclaimedInTx` [hooks](./observability.md#hooks) |
 | List and search tasks                       | Your own queries, on the same `tasks` table                                 |
 
-The operator methods do not check who calls them. Keep your authorization in front of each one.
+Authorize each operator action in your app before calling the service.
 
-A service can ask for the outbox by its class instead of importing it:
+Use constructor injection when your service needs the configured outbox instance.
 
 ```ts
 // app/services/invoice_service.ts
@@ -335,7 +335,7 @@ export default class InvoiceService {
 
 ### Backfills
 
-A kind with a `serialKey` runs one task at a time. That is right for daily work, and slow for a backfill of thousands. `serialKey: null` takes the tasks of the backfill out of the line:
+A serial key may make sense for live updates but slow down an import of thousands of independent records. Pass `serialKey: null` to let workers process those records concurrently.
 
 ```ts
 import outbox from 'adonis-outbox/service'
@@ -352,11 +352,11 @@ export const indexEverySite = async (siteIds: string[]) =>
   )
 ```
 
-Only do it when the tasks may run side by side. A limit of the provider still applies to them.
+Only remove the key if concurrent writes are safe and the provider can handle the extra requests.
 
 ### The worker command
 
-To keep the command your deployment runs, give its name to the package's own:
+If your deployment expects an existing command name, keep it by extending the package command.
 
 ```ts
 // commands/jobs_work.ts
@@ -379,19 +379,19 @@ export default class JobsWork extends OutboxRun {
 
 ### Deliveries
 
-If you send e-mails or webhooks from a table of yours, move them one table at a time to [`DeliveryRunner`](./delivery-runner.md). This changes a behavior: a message that may have left is not sent again by itself. It waits for an operator, with the code `DELIVERY_UNCERTAIN`.
+Move email and webhook tables to [`DeliveryRunner`](https://adonis-outbox.chronicstone.dev/reliability/delivery-runner) one at a time. Make sure operators know how to investigate `DELIVERY_UNCERTAIN`. An ambiguous send now waits for review before anyone retries it.
 
 ## 7. Roll it out
 
-1. Ship the migration of step 3.
-2. Deploy the app and its workers. Old and new workers can share the queue as long as the old ones claim with `FOR UPDATE SKIP LOCKED` and check a claim token when they settle.
-3. Run `node ace outbox:status`: whether a worker is online, what is due or held, the switches and the failures.
+1. **Apply the compatibility migration** from step 3 while the old workers are still running.
+2. **Deploy the application and workers.** Only overlap versions if both agree on claim tokens, lease renewal, task states and settlement rules. Otherwise drain and stop the old workers before starting the new ones.
+3. **Verify the rollout.** Run `node ace outbox:status` to check worker presence, due and paused tasks, switches and failures.
 
-A kind with a `clock` keeps its kind as its key. If your own recurring tasks use another key, end them, or each will run twice.
+A [clock](https://adonis-outbox.chronicstone.dev/reliability/clocks) uses the task kind as its key. Retire any older schedule that uses a different key before enabling the new one, or both may run.
 
-To go back, deploy the previous version. It ignores `lanes`.
+While the compatibility trigger is in place, the old workers can still read `builder` if you need to roll back.
 
-Once no old worker runs, drop what the rollout needed, and remove `extraWorkerColumns` from the schema:
+After all old workers have stopped and the rollback window has closed, remove the compatibility trigger and legacy column. Remove `extraWorkerColumns` from the schema at the same time.
 
 ```sql
 DROP TRIGGER task_worker_sync_lanes ON "task_worker";

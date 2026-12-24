@@ -1,23 +1,23 @@
 # DeliveryRunner
 
-A task can run more than once. For most work that is fine, but an e-mail or a webhook that left cannot be taken back. `DeliveryRunner` keeps the state of each message in a table of yours, so a message whose fate is unknown is never sent again by itself.
+Your email provider accepts an invoice, but the connection drops before you get a response. Retrying could send a second copy. Treating every timeout as success could leave the customer without an invoice.
 
-The hard case is a send that timed out. The provider may have accepted the message or not, and retrying may send it twice. The runner marks the message `DELIVERY_UNCERTAIN` **before** calling the provider and clears the mark once it is recorded as sent. If the worker dies in between, the mark is still there and says so.
+`DeliveryRunner` records the status of each message in your database. Before contacting the provider, it writes `DELIVERY_UNCERTAIN`. It clears that marker when it saves proof of success. If the worker crashes between those writes, the next attempt can see that the message needs review.
 
 ## What one run does
 
-1. **Claim** the delivery row under a lock: `PROCESSING`, with a claim token and an expiry.
-2. **Plan** the messages, outside any transaction.
-3. **Mark** the message `DELIVERY_UNCERTAIN`.
-4. **Send** it, outside any transaction.
-5. **Record** it as sent, in one transaction with your own `sent(tx)` writes.
-6. **Close** the delivery as `SENT`, `SKIPPED` or `FAILED`, only if this run still holds the claim. A delivery that is a single message closes as `SENT` in the transaction of step 5, so no crash can separate the two.
+1. **Claim the delivery.** Lock the row, set it to `PROCESSING` and assign a token with an expiry time.
+2. **Plan the messages.** Determine who still needs a message outside the claim transaction.
+3. **Mark the next message** as `DELIVERY_UNCERTAIN` before making the request.
+4. **Send the message** without holding a database transaction open.
+5. **Record success.** Save the sent status and your `sent(tx)` writes in one transaction.
+6. **Close the delivery** as `SENT`, `SKIPPED` or `FAILED` if the claim still belongs to this run. For a single message, the runner closes the delivery in step 5 so a crash can’t separate the two updates.
 
-When the send throws, `mayHaveLeft(error)` decides. It answers `true` unless you say otherwise, and the message then stays uncertain. Return `false` only for an error that proves the provider refused the message: it is then tried again.
+If `send` throws, `mayHaveLeft(error)` defaults to `true`. Return `false` **only when you know the provider rejected the request**. That makes the message eligible for a retry. A timeout alone isn’t proof of rejection.
 
 ## The table
 
-The runner needs these columns. `skippedAt` and `plannedAt` are optional, and the table can have any others.
+Store deliveries in an application table with the columns below. You can omit `skippedAt` and `plannedAt` and add any fields your app needs.
 
 ```ts
 // database/invoice_emails.ts
@@ -48,7 +48,7 @@ export const invoiceEmails = pgTable('invoice_email', {
 })
 ```
 
-With a `plannedAt` column, a delivery waits for that time, and one whose `plannedAt` is null is not sent.
+If you include `plannedAt`, the runner waits until that timestamp. A row with `plannedAt: null` remains unscheduled.
 
 ## The runner
 
@@ -69,16 +69,18 @@ export const invoiceEmailDefinition = {
 export const invoiceEmailRunner = outbox.createDeliveryRunner({
   name: 'invoice.send',
   definition: invoiceEmailDefinition,
-  // The provider answered, and its answer was no: nothing left.
+  // The provider explicitly rejected the request.
   mayHaveLeft: (error) => !(error instanceof MailRefusedError),
 })
 ```
 
-The driver of your outbox keeps the delivery in its own database, so a requeue resets it with its task. `statuses` maps the names your table uses, and `satisfies` checks them against its column. If your `status` column means something else, name the column of the delivery `deliveryStatus`. With Lucid, pass [a Lucid definition](./lucid.md#deliveries).
+The configured driver stores delivery state alongside your tasks. Map the values in your status column with `statuses` and use `satisfies` to check them. If `status` has another purpose, name the delivery column `deliveryStatus`. See the [Lucid example](./lucid.md#deliveries) for string-based mappings.
 
-`outbox` exists once the app has booted, so import such a file from a handler or a controller, not from a provider.
+Import the runner from a handler or controller after the app boots. The `outbox` service isn’t available during provider registration.
 
 ## The handler
+
+This version of `invoice.send` expects `{ deliveryId }`. Create the delivery row alongside the invoice and use that delivery ID as the task key. See the [complete recording transaction](https://adonis-outbox.chronicstone.dev/reliability/delivery-runner#queue-the-delivery).
 
 ```ts
 // app/tasks/invoice/send.ts
@@ -116,7 +118,7 @@ export default class SendInvoice implements TaskHandlerOf<'invoice.send'> {
               recipient: email.recipient,
               prepare: async () => ({
                 send: () => sendMail({ to: email.recipient, subject: 'Your invoice' }),
-                // Commits with the sent mark.
+                // Commit this update with the sent status.
                 sent: (tx) =>
                   tx
                     .update(invoices)
@@ -132,39 +134,37 @@ export default class SendInvoice implements TaskHandlerOf<'invoice.send'> {
     return deliveryTaskOutcome(run)
   }
 
-  /** Puts the failed or uncertain delivery back to `PLANNED`, with the task. */
+  /** Reset the delivery to PLANNED when an operator requeues its task. */
   async requeue(task: Task, tx: RegisteredTx) {
     await invoiceEmailRunner.reset({ id: task.payload.deliveryId, tx })
   }
 }
 ```
 
-Without a [recipient table](#one-delivery-many-people), a delivery is one message. A plan with more throws `E_DELIVERY_INVALID_PLAN` before anything leaves, because one row cannot say which of them were sent. If your row can say it, for example in a JSON column, see [several messages in one row](#several-messages-in-one-row).
+By default, a delivery without a [recipient table](#one-delivery-many-people) can send one message. A plan with more messages raises `E_DELIVERY_INVALID_PLAN` before the first send. If you already store progress in a JSON column, see [several messages in one row](#several-messages-in-one-row).
 
-`prepare` runs before the mark. It returns `null` when this person should no longer get the message. Besides `send` and `sent`, it can return `refused`, which undoes what preparing changed when the provider refused the message.
+`prepare` runs before the runner marks a message as uncertain. Return `null` if the recipient should no longer receive it. Otherwise return `send` and `sent`, plus an optional `refused` callback to undo preparation if the provider rejects the message.
 
-Insert the delivery row and record its task in the same transaction as the invoice.
+## How delivery status affects retries
 
-## What the task ends up as
+Use `deliveryTaskOutcome(run)` to translate the delivery result into a worker outcome.
 
-`deliveryTaskOutcome(run)` turns the run into a task outcome:
+| What happened                              | Delivery                       | Task                                         |
+| ------------------------------------------ | ------------------------------ | -------------------------------------------- |
+| Sent                                       | `SENT`                         | `DONE`                                       |
+| The run stopped after partial progress     | `PLANNED`                      | Runs again immediately without using a retry |
+| The plan skipped it                        | `SKIPPED`                      | `DONE`                                       |
+| Preparing failed, or the provider refused  | `FAILED`                       | Retried, code `DELIVERY_FAILED`              |
+| The provider may have accepted the message | `FAILED`, `DELIVERY_UNCERTAIN` | `FAILED`, code `DELIVERY_UNCERTAIN`          |
+| The worker died after the mark             | `FAILED`, `DELIVERY_UNCERTAIN` | `FAILED` once the claim has expired          |
+| Planned for later, or held by another run  | unchanged                      | Waits, reason `DELIVERY_HELD`                |
+| Already sent                               | unchanged                      | `SKIPPED`, reason `NOT_PENDING`              |
 
-| What happened                             | Delivery                       | Task                                |
-| ----------------------------------------- | ------------------------------ | ----------------------------------- |
-| Sent                                      | `SENT`                         | `DONE`                              |
-| The run ended before the last message     | `PLANNED`                      | Runs again now, without a retry     |
-| The plan skipped it                       | `SKIPPED`                      | `DONE`                              |
-| Preparing failed, or the provider refused | `FAILED`                       | Retried, code `DELIVERY_FAILED`     |
-| The send failed and may have left         | `FAILED`, `DELIVERY_UNCERTAIN` | `FAILED`, code `DELIVERY_UNCERTAIN` |
-| The worker died after the mark            | `FAILED`, `DELIVERY_UNCERTAIN` | `FAILED` once the claim has expired |
-| Planned for later, or held by another run | unchanged                      | Waits, reason `DELIVERY_HELD`       |
-| Already sent                              | unchanged                      | `SKIPPED`, reason `NOT_PENDING`     |
+If the claim expires or the task stops, `run.remaining` counts messages the runner hasn’t attempted. If the run made no progress, it uses a retry. This prevents a slow plan from restarting forever without surfacing a failure.
 
-A run ends early when its claim expires or its task is stopped. The messages it never tried are counted in `run.remaining`, not in `run.failed`. If it reached nobody at all, the task spends a retry, so that a plan that is always too slow ends up as a failure someone sees.
+During an outage, pause new sends with the provider’s [switch](./getting-started.md#hold-tasks-with-switches). A switch controls worker claims. Calling the runner directly bypasses it.
 
-When the provider is down, disable the [switch](./getting-started.md#hold-tasks-with-switches) of the kind: its deliveries then wait as `PLANNED` instead of ending as `FAILED`.
-
-An uncertain delivery needs a person. They check with the provider, then either ignore the task or requeue it:
+**Check the provider’s records before requeueing an uncertain delivery.** If the provider accepted the message, reconcile your records and skip the resend. If it confirms it never received the request, an operator can safely requeue the task.
 
 ```ts
 import outbox from 'adonis-outbox/service'
@@ -173,11 +173,11 @@ export const sendAgain = async (taskId: string, operatorId: string) =>
   outbox.requeue({ taskId, actorId: operatorId, reason: 'The provider never received it' })
 ```
 
-`requeue` calls the handler's `requeue`, which calls `reset`, all in one transaction. `reset` leaves alone what was sent, what was skipped, and what another run is sending now.
+[`outbox.requeue`](https://adonis-outbox.chronicstone.dev/operations/operator-actions) calls the handler’s `requeue` method, which calls `reset` in the same transaction. `reset` preserves sent and skipped messages and any delivery another run is still processing.
 
 ## One delivery, many people
 
-Give the definition a recipient table to keep one row per person. Each person then has their own mark, so one uncertain address does not hold back the others, and a retry only reaches the people still to reach.
+For a mailing list, store one row per recipient. The runner can retry confirmed failures without resending successful messages or retrying uncertain ones.
 
 ```ts
 import { DELIVERY_RECIPIENT_STATUSES, DELIVERY_STATUSES } from 'adonis-outbox'
@@ -196,13 +196,13 @@ export const surveyRunner = outbox.createDeliveryRunner({
 })
 ```
 
-The recipient table needs `id`, `deliveryId`, `status`, `attemptCount`, `lastError`, `sentAt` and `updatedAt`. `plan` receives the ids still to reach, and each message must name its `recipientId`: a plan where one does not throws `E_DELIVERY_INVALID_PLAN` before anything leaves.
+Include `id`, `deliveryId`, `status`, `attemptCount`, `lastError`, `sentAt` and `updatedAt` on the recipient table. `plan` receives the outstanding recipient IDs. Every message must include a `recipientId` or the runner raises `E_DELIVERY_INVALID_PLAN` before sending anything.
 
-A plan that skips the delivery leaves the uncertain people as they are. The delivery then closes as `FAILED`, `DELIVERY_UNCERTAIN`, not as `SKIPPED`.
+Skipping a delivery doesn’t resolve earlier uncertainty. If a recipient is still marked uncertain, the delivery closes as `FAILED` with `DELIVERY_UNCERTAIN`.
 
 ## Several messages in one row
 
-Some deliveries reach a few people and keep them in a column of their own row, without a recipient table. Set `sequentialMessages` on the runner, and a plan can have more than one message:
+If you store a small list of recipients on the delivery itself, set `sequentialMessages: true`. The runner sends one message at a time and your code tracks progress on the delivery row.
 
 ```ts
 // app/services/follow_up_emails.ts
@@ -232,13 +232,13 @@ export const sendFollowUp = async (id: string, signal: AbortSignal) =>
 
       return {
         messages: email.recipients
-          // Whoever an earlier run reached is left out.
+          // Skip recipients recorded by a previous run.
           .filter((address) => !email.reached.includes(address))
           .map((address) => ({
             recipient: address,
             prepare: async () => ({
               send: () => sendMail({ to: address, subject: 'Following up' }),
-              // Files this person as reached, in the transaction of the sent mark.
+              // Save this recipient in the same transaction as the sent status.
               sent: (tx) =>
                 tx
                   .update(followUpEmails)
@@ -253,27 +253,27 @@ export const sendFollowUp = async (id: string, signal: AbortSignal) =>
   })
 ```
 
-The runner cannot tell these messages apart, so two things are up to you. `sent` must file each message, and `plan` must leave out the ones already filed. Otherwise a retry sends them again. In `sent`, add to the column in SQL, as above: a list kept in memory may include a message whose transaction was rolled back.
+**Save each success in `sent` and exclude it from the next `plan`.** The runner has no individual recipient IDs to compare. Append to the column in SQL as shown above. A list in memory can retain an update even if its transaction rolls back.
 
-- **They leave one at a time**, whatever `deliveryConcurrency` says. All of them share the lease of one run. When it ends first, the next run carries on.
-- **The delivery stays `PROCESSING`** until the last message, then closes once.
-- **A refused message** does not stop the others. The delivery closes as `FAILED`, and the retry sends only what is missing.
-- **An uncertain message** does not stop the others either, but the delivery closes as `FAILED`, `DELIVERY_UNCERTAIN`. Nothing more leaves until an operator requeues it, not even a refused message. The requeue sends every message that is not filed, so the uncertain one too.
+- The messages share one lease and run in sequence regardless of `deliveryConcurrency`. If the lease expires, the next attempt can resume from saved progress.
+- The delivery stays `PROCESSING` until the last message completes.
+- A confirmed rejection lets the remaining sends continue. The run ends as `FAILED` and the retry picks up the missing messages.
+- An uncertain send also lets the current run continue, but the delivery closes with `DELIVERY_UNCERTAIN`. Automatic retries stop. A manual requeue includes every unrecorded message, including the uncertain one.
 
-Choose a recipient table when a delivery reaches many people, or when one uncertain address must not hold back the retries of the others.
+Use a recipient table if you need to retry confirmed failures while someone investigates an uncertain send.
 
 ## Options
 
-| Option                 | Default   | What it does                                                                                                      |
-| ---------------------- | --------- | ----------------------------------------------------------------------------------------------------------------- |
-| `deliveryClaimLeaseMs` | 2 minutes | How long a run holds its delivery. Past it, the run starts no new message. Keep it longer than your slowest send. |
-| `deliveryConcurrency`  | 4         | Messages sent at once with a recipient table. Without one, they always leave one at a time.                       |
+| Option                 | Default   | What it does                                                                         |
+| ---------------------- | --------- | ------------------------------------------------------------------------------------ |
+| `deliveryClaimLeaseMs` | 2 minutes | Time a run can hold a delivery. Allow enough time for your slowest send.             |
+| `deliveryConcurrency`  | 4         | Concurrent sends per run with a recipient table. Other deliveries send sequentially. |
 
-A runner of `outbox.createDeliveryRunner` has the `options` and the `telemetry` of your config. What you pass to it wins.
+Each runner inherits `options` and `telemetry` from your outbox config. Values you pass to `outbox.createDeliveryRunner` override those defaults.
 
 ## What every runner shares
 
-`delivery`, in `config/outbox.ts`, says once what your runners do, unless one says otherwise. It takes an object, or a function of the application:
+Set `delivery` in `config/outbox.ts` to share the same callbacks across runners. You can supply an object or a function that receives the application.
 
 ```ts
 // config/outbox.ts
@@ -295,17 +295,17 @@ export const outboxConfig = defineConfig({
 })
 ```
 
-`onMessageSent` gets the `name` of the runner, `deliveryId`, `recipientId`, `recipient`, the `receipt` of the provider, and the `definition`. A Drizzle definition can have a `subjectType` for it to read: the runner itself does not.
+To distinguish runners in a shared `onMessageSent` callback, inspect `name` or `definition`. A Drizzle definition can include a `subjectType` for your callback to read. The runner itself ignores that field.
 
 ## A store of your own
 
-`outbox.createDeliveryRunner` also takes a `store` in place of the `definition`, for a delivery that lives elsewhere. `createDrizzleDeliveryStore` and `createLucidDeliveryStore` build one from a `db`. `onMessageSent` then gets no `definition`. `new DeliveryRunner({ store })` makes the same runner with nothing of your config.
+If deliveries live in another database, pass a `store` instead of a `definition`. Use `createDrizzleDeliveryStore` or `createLucidDeliveryStore` with that database client. The callback then receives no `definition`. Constructing `new DeliveryRunner({ store })` directly also bypasses the app’s configured defaults.
 
-With `drivers.custom`, give the driver a `createDeliveryStore(definition)`. Without one, a `definition` is refused with `E_DELIVERY_STORE_NOT_CONFIGURED`.
+For `drivers.custom`, implement `createDeliveryStore(definition)` if you want to pass definitions. Otherwise the runner raises `E_DELIVERY_STORE_NOT_CONFIGURED`.
 
 ## Find deliveries without a task
 
-`untaskedDelivery` is a condition for deliveries still to send whose task is missing, for example rows imported by hand:
+Use the Drizzle condition `untaskedDelivery` to find pending deliveries with no matching task, such as rows imported from another system.
 
 ```ts
 import { untaskedDelivery } from 'adonis-outbox/drizzle'
@@ -331,4 +331,4 @@ export const recordMissingEmails = async () =>
   })
 ```
 
-It matches a task whose `key` is the id of the delivery. A failed delivery is left out, because it waits for an operator.
+The helper looks for a task whose `key` matches the delivery ID. Failed deliveries stay out of the results so an operator can review them.

@@ -4,16 +4,16 @@ const STATES = [
   {
     done: '',
     heading: 'Switch off',
-    note: 'NOTIFY stops new claims at once',
+    note: 'Workers pause new claims',
     on: false,
     queue: ['INV-2043', 'INV-2042', 'INV-2041'],
     running: 'INV-2040',
-    summary: 'No retry spent, nothing expires',
+    summary: 'Retries stay available',
   },
   {
     done: 'INV-2041',
     heading: 'Back on',
-    note: 'The same rows, claimed again',
+    note: 'Workers resume queued tasks',
     on: true,
     queue: ['', '', 'INV-2043'],
     running: 'INV-2042',
@@ -24,7 +24,7 @@ const STATES = [
 
 <template>
   <DiagramFrame
-    label="While the mailer switch is off, three invoice.send tasks stay queued in Postgres and no worker claims them. The one that was already running finishes. When the switch is back on, workers claim the held tasks again, oldest due first: the first is done, the second is running and the third is next."
+    label="Disabling the mailer switch leaves three invoice emails queued. A fourth email already in progress finishes. Once the switch is enabled, workers resume with the oldest due email."
     wide="760 376"
     narrow="326 756"
   >
@@ -129,8 +129,8 @@ const STATES = [
         </g>
       </g>
     </template>
-    A held task is an ordinary <code>QUEUED</code> row. A change wakes listening workers with
-    <code>NOTIFY</code>. The others notice within <code>switchCacheMs</code>, 5 seconds by default.
+    Paused tasks stay <code>QUEUED</code>. Listening workers refresh on <code>NOTIFY</code>. Other
+    workers refresh when their cache expires, after five seconds by default.
   </DiagramFrame>
 </template>
 

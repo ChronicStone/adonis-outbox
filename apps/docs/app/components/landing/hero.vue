@@ -14,7 +14,7 @@ const copy = useTemplateRef<HTMLElement>('copy')
       <p class="pill rise">Transactional Outbox<i aria-hidden="true">·</i>AdonisJS 7</p>
       <h1 id="hero-title" class="rise">Jobs that commit with&nbsp;your&nbsp;data.</h1>
       <p class="lead rise">
-        Background tasks inside your Postgres transaction. Zero Redis, zero lost writes, typed
+        Queue background tasks in your Postgres transaction. One commit, zero Redis, typed
         end&nbsp;to&nbsp;end.
       </p>
       <div class="cta rise">

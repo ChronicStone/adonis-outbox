@@ -11,7 +11,7 @@ const ENDS = ['DONE', 'SKIPPED', 'FAILED']
 
 <template>
   <DiagramFrame
-    label="A task is recorded in your transaction, claimed by one worker with SKIP LOCKED, run by your handler and settled in one commit, as DONE, SKIPPED or FAILED. A retry or a wait goes from settle back to claim. When the worker dies during the run, the task is reclaimed and goes back to claim too."
+    label="A worker claims a task, runs its handler and saves the outcome. A retry or wait returns the task to the queue. If the worker crashes, another worker can recover the task after the lease expires."
     wide="760 172"
     narrow="326 382"
   >
@@ -85,8 +85,8 @@ const ENDS = ['DONE', 'SKIPPED', 'FAILED']
       <text class="small bright" x="22" y="180">Reclaim</text>
       <text class="small bright" x="22" y="262">Retry, wait</text>
     </template>
-    Every way back goes through a new claim. An operator can also end a queued task, as
-    <code>CANCELLED</code>.
+    Each attempt starts with a new claim. If the worker crashes, the next worker can recover the
+    task once the lease expires.
   </DiagramFrame>
 </template>
 

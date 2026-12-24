@@ -38,10 +38,10 @@ onBeforeUnmount(() => clearTimeout(pending))
 
 <template>
   <section class="atomic section wrap" aria-labelledby="atomic-title">
-    <LandingHeading id="atomic-title" eyebrow="Atomic by design">
+    <LandingHeading id="atomic-title" eyebrow="Transactional outbox">
       <template #title>One call inside your&nbsp;transaction.</template>
-      Write your domain row and enqueue the task on the same tx. If the transaction rolls back, the
-      task never existed.
+      Pass the same transaction to both writes. Commit to save the invoice and its email task
+      together, or roll back to discard both.
     </LandingHeading>
     <div class="pair" data-reveal>
       <div class="panel">
@@ -108,8 +108,8 @@ onBeforeUnmount(() => clearTimeout(pending))
       </div>
     </div>
     <p class="note" data-reveal>
-      Pass <code>db</code> instead of <code>tx</code>? TypeScript rejects it at compile time — and
-      <code>recordIn</code> throws before any SQL runs.
+      If you pass the database client instead of a transaction, TypeScript flags the call and
+      <code>recordIn</code> rejects it before running SQL.
     </p>
   </section>
 </template>

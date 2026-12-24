@@ -31,7 +31,7 @@ const narrow = lay(326, 86, 4)
 
 <template>
   <DiagramFrame
-    label="Five tasks failed together and wait for the same 2 hour step. With a retryJitter of 0.2, each one runs at a random moment between 96 minutes, which is 0.8 times the step, and 120 minutes, the whole step."
+    label="Five tasks fail together. With a two-hour retry delay and retryJitter set to 0.2, each retry falls between 96 and 120 minutes after the failure."
     wide="760 144"
     narrow="326 164"
   >
@@ -61,8 +61,8 @@ const narrow = lay(326, 86, 4)
       <text class="mono end" :x="narrow.opens" y="160">0.8 × 2 h</text>
       <text class="mono end" :x="narrow.end" y="160">1 × 2 h</text>
     </template>
-    Each delay is <code>step × (1 − retryJitter + random × retryJitter)</code>, where
-    <code>random</code> is drawn from 0 to 1 for each retry.
+    The worker draws a new random number between 0 and 1 for each retry. It calculates the delay as
+    <code>step × (1 − retryJitter + random × retryJitter)</code>.
   </DiagramFrame>
 </template>
 

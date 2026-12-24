@@ -5,10 +5,10 @@ const lost = ref(false)
 <template>
   <article class="panel module">
     <p class="side">Outbound</p>
-    <h3>No silent double-sends</h3>
+    <h3>Review uncertain sends</h3>
     <p class="body">
-      <code>DeliveryRunner</code> marks each message <code>DELIVERY_UNCERTAIN</code> before calling
-      your provider. On timeout, it holds instead of retrying blindly.
+      If a provider times out, it may already have accepted the email.
+      <code>DeliveryRunner</code> flags the message for review before you resend it.
     </p>
     <div class="flow" :class="{ lost }">
       <span class="state">PLANNED</span>
@@ -18,7 +18,7 @@ const lost = ref(false)
       <span class="state end">SENT</span>
     </div>
     <div class="foot">
-      <span aria-live="polite">{{ lost ? 'Held — never auto-resent' : 'Recorded as sent' }}</span>
+      <span aria-live="polite">{{ lost ? 'Awaiting review' : 'Recorded as sent' }}</span>
       <div class="seg" role="group" aria-label="The provider">
         <button type="button" :aria-pressed="!lost" @click="lost = false">Replies</button>
         <button type="button" :aria-pressed="lost" @click="lost = true">Times out</button>

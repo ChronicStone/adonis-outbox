@@ -1,5 +1,5 @@
 const description =
-  'Background tasks inside your Postgres transaction. A transactional outbox for AdonisJS 7.'
+  'Record tasks and application data in one Postgres transaction, then run them with an AdonisJS 7 worker.'
 
 export default defineAppConfig({
   docus: { colorMode: 'dark' },

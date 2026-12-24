@@ -1,10 +1,10 @@
 <template>
   <article class="panel lease">
     <div class="copy">
-      <h3>Fenced leases</h3>
+      <h3>Recover stalled tasks</h3>
       <p class="body">
-        Workers claim rows with <code>FOR UPDATE SKIP LOCKED</code>, backed by a claim token and
-        heartbeat. A stalled worker can never settle a task another worker reclaimed.
+        Each worker renews its claim while it runs. If another worker takes over,
+        <code>fence()</code> catches the change before the old worker sends the email.
       </p>
       <LandingGlimpse class="code" name="fence" />
     </div>

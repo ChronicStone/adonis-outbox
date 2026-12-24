@@ -67,6 +67,12 @@ main :is(h1, h2, h3, h4) {
   letter-spacing: -0.03em;
 }
 
+/* Old bookmarks target a span inside a renamed heading. Keep it below the sticky header. */
+main :is(h2, h3) > a,
+main :is(h2, h3) > a > span[id] {
+  scroll-margin-top: inherit;
+}
+
 /* File icons stay in the monochrome of the rest. */
 [class*='vscode-icons'] {
   filter: grayscale(1) brightness(1.5);

@@ -5,10 +5,10 @@ const received = ref(2)
 <template>
   <article class="panel module">
     <p class="side">Inbound</p>
-    <h3>Idempotent webhooks</h3>
+    <h3>Recognize duplicate webhooks</h3>
     <p class="body">
-      The outbox commits what you send. <code>OutboxInbox</code> commits what you receive —
-      deduplicating retries by message ID inside the same transaction.
+      <code>OutboxInbox</code> saves the event ID with the payment. If the provider resends that
+      event, the inbox skips the update.
     </p>
     <div class="log">
       <p><span>evt_3Nf8</span><i /><b class="ran">runs, commits</b></p>
