@@ -46,7 +46,7 @@
     },
     "packages/adonis": {
       "name": "adonis-outbox",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@standard-schema/spec": "^1.0.0",
       },

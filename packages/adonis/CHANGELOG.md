@@ -1,5 +1,11 @@
 # adonis-outbox
 
+## 0.6.0
+
+### Minor Changes
+
+- [#11](https://github.com/ChronicStone/adonis-outbox/pull/11) [`14e8a5c`](https://github.com/ChronicStone/adonis-outbox/commit/14e8a5c14fa10eeda8ca58eb6934bea1d443a0fe) Thanks [@ChronicStone](https://github.com/ChronicStone)! - A standing task can run once a month: `clock: { monthlyOn: 1, at: '08:00', timeZone: 'Europe/Paris' }`. It keeps its local hour across daylight saving, and a month too short for the day runs on its last one.
+
 ## 0.5.0
 
 ### Minor Changes
