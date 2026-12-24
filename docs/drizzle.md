@@ -1,10 +1,10 @@
 # Drizzle
 
-`adonis-outbox/drizzle` works with any Postgres driver of `drizzle-orm >= 1.0.0-rc.5`.
+Use `adonis-outbox/drizzle` with a Postgres driver for `drizzle-orm >= 1.0.0-rc.5`. If you ran the [installer](https://adonis-outbox.chronicstone.dev/getting-started/installation), start with the generated `database/outbox_schema.ts`.
 
 ## The schema
 
-`createOutboxSchema()` builds the five tables and the two enums. Export each of them, because drizzle-kit only creates what a schema file exports.
+`createOutboxSchema()` defines five tables and two enums. Export each object you want Drizzle Kit to include in migrations.
 
 ```ts
 // database/outbox_schema.ts
@@ -43,21 +43,21 @@ export const {
 } = outboxSchema
 ```
 
-Every option can be left out:
+The following options customize the generated schema. Omit any you don’t need.
 
-| Option                                       | Default                                                                                | What it does                                       |
-| -------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `tableNames`                                 | `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox`, `outbox_switch` | Names the tables. Index names start with them.     |
-| `enumNames`                                  | `outbox_task_state`, `outbox_task_attempt_outcome`                                     | Names the enums.                                   |
-| `idDefault`                                  | `gen_random_uuid()`                                                                    | Default of the ids. `uuidv7()` needs Postgres 18.  |
-| `extraTaskColumns`, `extraTaskIndexes`       | none                                                                                   | Your own task columns and indexes.                 |
-| `extraAttemptColumns`, `extraAttemptIndexes` | none                                                                                   | The same on attempts. The engine never fills them. |
-| `extraWorkerColumns`                         | none                                                                                   | The same on workers.                               |
-| `actorColumnName`                            | `actorId`                                                                              | Names the attempt column that holds the operator.  |
+| Option                                       | Default                                                                                | What it does                                                        |
+| -------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `tableNames`                                 | `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox`, `outbox_switch` | Names the tables. Index names start with them.                      |
+| `enumNames`                                  | `outbox_task_state`, `outbox_task_attempt_outcome`                                     | Names the enums.                                                    |
+| `idDefault`                                  | `gen_random_uuid()`                                                                    | Generates row IDs. Postgres 18 also supports `uuidv7()`.            |
+| `extraTaskColumns`, `extraTaskIndexes`       | none                                                                                   | Your own task columns and indexes.                                  |
+| `extraAttemptColumns`, `extraAttemptIndexes` | none                                                                                   | Adds columns and indexes to attempts. Your app supplies the values. |
+| `extraWorkerColumns`                         | none                                                                                   | Adds fields to worker presence rows.                                |
+| `actorColumnName`                            | `actorId`                                                                              | Names the attempt column that holds the operator.                   |
 
-An extra column cannot take the name of an engine column. A column that is `notNull()` needs a default if any kind has a `clock`, because the worker records those tasks itself.
+Choose names that don’t collide with built-in columns. If you use [clocks](https://adonis-outbox.chronicstone.dev/reliability/clocks), give every required custom task column a default because workers create standing tasks without application data.
 
-To give the operator column a foreign key, name it and declare it again among the extra columns:
+To link each operator action to a user, configure the actor column name and declare its foreign key in `extraAttemptColumns`.
 
 ```ts
 import { createOutboxSchema } from 'adonis-outbox/drizzle'
@@ -72,11 +72,11 @@ export const auditedSchema = createOutboxSchema({
 })
 ```
 
-`inbox` is only for [`OutboxInbox`](./inbox.md), and `switches` for `switches.database()`. Leave out of the exports the ones you do not use.
+Export `inbox` when you need the [transactional inbox](./inbox.md) and `switches` for database-backed switches. You can omit either export from a new schema and add it later with a migration.
 
-If you already have such tables, see [Use an existing task table](./existing-schema.md).
+If you have an existing queue, [map your current tables](./existing-schema.md) before generating a migration.
 
-Three types read the extra columns of a schema: `InferOutboxExtraColumns<typeof outboxSchema>` as a handler sees them, for the third parameter of `defineTasks`, `InferOutboxExtraInput` as `record` takes them, and `InferOutboxTaskRow` for the whole row.
+Use `InferOutboxExtraColumns<typeof outboxSchema>` as the [third type argument](https://adonis-outbox.chronicstone.dev/core/tasks#type-parameters) to `defineTasks` so handlers can read your custom columns. `InferOutboxExtraInput` describes the fields you can supply when recording, and `InferOutboxTaskRow` describes the full database row.
 
 ## The driver
 
@@ -106,13 +106,13 @@ declare module 'adonis-outbox' {
 }
 ```
 
-`db` also takes a function, for an instance the container builds: `db: (app) => app.container.make(...)`.
+If the container builds your Drizzle client, supply a factory such as `db: (app) => app.container.make(...)`.
 
-`conflictMergeColumns` lists the extra columns that a record merged into a live task may change, when it gives them a value. The others keep what the live task has.
+When a request [merges into an open task](https://adonis-outbox.chronicstone.dev/core/recording#deduplication-and-merging), only custom columns listed in `conflictMergeColumns` can receive new values. The rest keep their original values.
 
 ## Keep the switches in the database
 
-`switches.database()` keeps the [switches](./getting-started.md#hold-tasks-with-switches) in the `switches` table of the schema:
+Choose `switches.database()` to store [switch overrides](./getting-started.md#hold-tasks-with-switches) in `outbox_switch`. A switch uses its declared default until an operator changes it.
 
 ```ts
 // config/outbox.ts
@@ -136,22 +136,22 @@ declare module 'adonis-outbox' {
 }
 ```
 
-An app that has the outbox already adds `switches` to the exports of `database/outbox_schema.ts`, then runs `drizzle-kit generate` and `drizzle-kit migrate`. Run the migration before the workers that need it: without the table, the switches cannot be read, and every kind that has one is held.
+For an existing installation, export `switches` from `database/outbox_schema.ts` and migrate before starting workers that read the table.
 
-| Column              | What it holds                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------- |
-| `key`               | The switch, as `defineSwitches` names it. One that nobody touched has no row.         |
-| `enabled`           | What an operator said. Null once reset: the switch follows its default again.         |
-| `until`             | When it follows its default again by itself, or null.                                 |
-| `reason`, `actorId` | Why it was changed, and by whom.                                                      |
-| `updatedAt`         | When.                                                                                 |
-| `revision`          | Changes with each write. `ifRevision` compares it, so no operator overwrites another. |
+| Column              | Meaning                                                                   |
+| ------------------- | ------------------------------------------------------------------------- |
+| `key`               | Name from `defineSwitches`. A switch with no override needs no row.       |
+| `enabled`           | Operator override. A reset stores `null` to restore the declared default. |
+| `until`             | Override expiry, or `null` for an indefinite override.                    |
+| `reason`, `actorId` | Explanation and operator ID for the last change.                          |
+| `updatedAt`         | Timestamp of that change.                                                 |
+| `revision`          | Changes on each write. Supply `ifRevision` to detect a concurrent edit.   |
 
-Change them with [`outboxSwitches` or Ace](./getting-started.md#turn-one-off) rather than with a query of yours: they also wake the workers. After a query, call `outboxSwitches.refresh()`.
+Change settings through [`outboxSwitches` or Ace](./getting-started.md#turn-one-off) so listening workers receive a notification. After a direct SQL update, call `refresh()` or wait for the worker cache to expire.
 
 ## Use your columns
 
-Extra columns are typed everywhere: `recordIn` accepts them, handlers read them on `task`, and `release` filters on them.
+Once you add `accountId` to your schema, TypeScript checks it when you record a task, read it inside a handler or filter tasks with `release`.
 
 ```ts
 import outbox from 'adonis-outbox/service'
@@ -159,7 +159,7 @@ import { db } from '#services/db'
 
 export const creditAdded = async (accountId: string, userId: string) =>
   db.transaction(async (tx) => {
-    // Tasks that answered `taskWait` for this account run now.
+    // Make waiting tasks for this account due now.
     await outbox.release({ kind: 'invoice.send', extraFilters: { accountId } }, { tx })
 
     await outbox.recordIn(tx, {
@@ -172,13 +172,13 @@ export const creditAdded = async (accountId: string, userId: string) =>
   })
 ```
 
-A filter takes one value or a list. `release` needs at least one filter besides `kind`. An empty list matches nothing.
+Pass one value or a list per filter. `release` needs at least one filter in addition to `kind`. An empty list matches nothing.
 
-`tasks` and `taskAttempts` are ordinary Drizzle tables, so you can select from them and join them.
+You can also join `tasks` and `taskAttempts` to application tables in a regular Drizzle query.
 
-## Find work nobody recorded
+## Find missing tasks
 
-Work can exist without its task: rows imported by hand, or written before the task kind existed. `withoutOpenTask` is a condition that is true when a kind and key has no queued, running or failed task, and none an operator ignored. Give it to a query, and the query to `recordMissing`:
+After an import, some invoices may need an email but have no send task. Combine the invoice status with `withoutOpenTask` to exclude matching tasks that are queued, running, failed or explicitly ignored. Pass that query to `recordMissing`.
 
 ```ts
 import { withoutOpenTask } from 'adonis-outbox/drizzle'
@@ -210,13 +210,13 @@ export const recordMissingInvoices = async () =>
   })
 ```
 
-`recordMissing` asks for batches of 500 until one comes back short, and returns how many tasks it recorded. Run it from a kind with a `clock`.
+`recordMissing` requests batches of 500 by default until the query returns a smaller batch. It returns the number of tasks recorded. Schedule a [recurring check](https://adonis-outbox.chronicstone.dev/reliability/clocks) for regular imports.
 
-`untaskedDelivery({ tasks, definition })` is the same condition for a delivery table: planned or processing deliveries whose task is missing. See [DeliveryRunner](./delivery-runner.md#find-deliveries-without-a-task).
+For a delivery table, use `untaskedDelivery({ tasks, definition })` to find planned or processing deliveries with missing tasks. See [DeliveryRunner](https://adonis-outbox.chronicstone.dev/reliability/delivery-runner#find-deliveries-without-a-task).
 
 ## Without AdonisJS
 
-`createDrizzleAdapter` is what the driver uses. Give it to the engine's own classes:
+To use the outbox in a standalone Node.js process, pass the adapter returned by `createDrizzleAdapter` directly to the core classes.
 
 ```ts
 import { defineTasks, OutboxService, OutboxWorker, taskDone } from 'adonis-outbox/core'
@@ -244,7 +244,7 @@ process.once('SIGTERM', async () => {
 })
 ```
 
-With switches, give both the same `OutboxSwitches`. `createDrizzleSwitchStore` keeps them in the `switches` table:
+For database switches, share one `OutboxSwitches` instance between the service and worker. Use `createDrizzleSwitchStore` with the same database and schema.
 
 ```ts
 import {
@@ -261,7 +261,7 @@ import { createDrizzleAdapter, createDrizzleSwitchStore } from 'adonis-outbox/dr
 import { outboxSchema } from '#database/outbox_schema'
 import { db } from '#services/db'
 
-const catalog = defineSwitches({ mailer: { description: 'Every e-mail' } })
+const catalog = defineSwitches({ mailer: { description: 'All outgoing email' } })
 
 const registry = defineTasks(catalog)({
   'mail.send': { switch: 'mailer', handler: async () => taskDone() },
@@ -274,7 +274,7 @@ export const switches = new OutboxSwitches({
   ...catalog,
   registry,
   store: createDrizzleSwitchStore({ db, schema: outboxSchema }),
-  // Wakes the workers that listen. The others notice at their next read.
+  // Notify listening workers about changes.
   notify: () =>
     adapter.notify(DEFAULT_OUTBOX_OPTIONS.notifyChannel, undefined, SWITCHES_NOTIFY_PAYLOAD),
 })
@@ -283,4 +283,4 @@ export const outbox = new OutboxService({ registry, adapter, switches })
 export const worker = new OutboxWorker({ registry, adapter, switches })
 ```
 
-`generateDrizzleOutboxSql(schema)` returns the statements that create the tables, for tests or for another migration tool.
+For tests or other migration tools, `generateDrizzleOutboxSql(schema)` returns the SQL statements without executing them.

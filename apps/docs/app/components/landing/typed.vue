@@ -9,17 +9,17 @@ const VIEWS = [
     notes: [
       {
         lines: [4, 5],
-        text: 'Mix VineJS, Zod, or Valibot freely. Payloads validate before SQL runs, and types flow everywhere.',
+        text: 'Validate the invoice ID before writing a task. Use VineJS, Zod or any Standard Schema validator.',
         title: 'Standard Schema v1',
       },
       {
         lines: [3],
-        text: 'Optional. With defineSwitches, every task names a switch or says switch: false, or it won’t compile.',
-        title: 'Compile-time switches',
+        text: 'When you use switches, TypeScript checks that each task names one or opts out with switch: false.',
+        title: 'Checked switch names',
       },
       {
         lines: [6],
-        text: 'Handlers load on first execution — keeping boot fast and circular imports out.',
+        text: 'Load the handler on its first run and avoid circular types between the class and registry.',
         title: 'Lazy handlers',
       },
     ],
@@ -31,18 +31,18 @@ const VIEWS = [
     notes: [
       {
         lines: [1, 3],
-        text: 'Handlers resolve through the AdonisJS IoC container, so @inject() works out of the box.',
-        title: 'AdonisJS DI built in',
+        text: 'Use @inject() to give a handler the same mailer your controllers use.',
+        title: 'Dependency injection',
       },
       {
         lines: [4, 6],
-        text: 'task.payload arrives validated and fully typed. No casting, no glue code.',
+        text: 'The worker validates task.payload before calling the handler. TypeScript knows invoiceId is a string.',
         title: 'Typed from the registry',
       },
       {
         lines: [5],
-        text: 'Call fence() before external writes — it throws if another worker took over.',
-        title: 'Fence before side effects',
+        text: 'Call fence() just before sending. It throws if another worker has taken over.',
+        title: 'Check ownership',
       },
     ],
   },
@@ -53,17 +53,17 @@ const VIEWS = [
     notes: [
       {
         lines: [2, 3],
-        text: 'Attach any Drizzle or Lucid column directly to the outbox task table.',
+        text: 'Store accountId on the task row so you can query tasks by account.',
         title: 'Your own columns',
       },
       {
         lines: [3],
-        text: 'Link tasks to your own tables with native Postgres foreign keys and indexes.',
-        title: 'Real foreign keys',
+        text: 'Reference accounts.id so Postgres can check that the account exists.',
+        title: 'Foreign keys',
       },
       {
         lines: [6, 7],
-        text: 'Custom columns like accountId are inferred automatically wherever you call recordIn.',
+        text: 'TypeScript checks accountId when you call recordIn and exposes it on the task in your handler.',
         title: 'Typed on recordIn()',
       },
     ],
@@ -94,9 +94,9 @@ watch(active, () => {
 <template>
   <section class="section wrap" aria-labelledby="typed-title">
     <LandingHeading id="typed-title" eyebrow="Developer experience">
-      <template #title>Define once. Typed&nbsp;everywhere.</template>
-      Bring VineJS, Zod, or any Standard Schema validator. Payloads, switches, and custom columns
-      stay typed from schema to handler.
+      <template #title>One schema from queue to&nbsp;handler.</template>
+      Define the input and result for each task. TypeScript checks your calls to record it and the
+      value your handler returns.
     </LandingHeading>
     <div class="showcase" data-reveal>
       <div class="panel">

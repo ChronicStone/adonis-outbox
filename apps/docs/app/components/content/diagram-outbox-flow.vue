@@ -1,6 +1,6 @@
 <template>
   <DiagramFrame
-    label="With a separate queue, the invoice commits, the process dies before the push, and the queue never gets the job. With adonis-outbox, the invoice and its task commit in one Postgres transaction, a worker is notified, claims the task and finishes it."
+    label="With a separate queue, the server can crash after saving an invoice but before queueing its email. With an outbox, Postgres commits both rows together and a worker can send the email later."
     wide="760 424"
     narrow="326 744"
   >
@@ -84,7 +84,8 @@
       <text class="name" x="82" y="717">Claims and runs it</text>
       <DiagramCell box="250 689 60 30" tone="light" title="DONE" code center :radius="8" />
     </template>
-    Two systems leave a gap that a crash can fall into. One transaction has no gap.
+    If the server crashes after commit, a worker can still find the email task in Postgres. If the
+    transaction rolls back, neither row exists.
   </DiagramFrame>
 </template>
 

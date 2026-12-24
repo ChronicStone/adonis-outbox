@@ -23,10 +23,10 @@ const steps = LADDER.map(({ label, minutes }) => ({
     <article class="panel ladder">
       <div class="top">
         <div>
-          <h3>Backoff ladder &amp; jitter</h3>
+          <h3>Spread out retries</h3>
           <p class="body">
-            Seven retries from 1 min to 24 h with configurable jitter. Exhausted tasks stay visible
-            until you requeue or ignore them.
+            Retry delays grow from one minute to 24 hours. Add jitter to spread out requests after
+            an outage.
           </p>
         </div>
         <p class="jitter" title="Each retry runs up to 20% sooner, at random">
@@ -41,10 +41,10 @@ const steps = LADDER.map(({ label, minutes }) => ({
       </ol>
     </article>
     <article class="panel wait">
-      <h3>Pause without burning retries</h3>
+      <h3>Wait for payment</h3>
       <p class="body">
-        Return <code>taskWait()</code> to park a task until a timestamp or signal — then wake it
-        early with <code>outbox.release()</code>.
+        Use <code>taskWait</code> to check again tomorrow without using a retry. Call
+        <code>outbox.release()</code> if payment arrives sooner.
       </p>
       <LandingGlimpse class="code" name="wait" />
     </article>

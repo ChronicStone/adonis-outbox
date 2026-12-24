@@ -6,7 +6,7 @@ definePageMeta({ footer: false, header: false, layout: false })
 const site = useSiteConfig()
 
 const description =
-  'Background tasks inside your Postgres transaction. Zero Redis, zero lost writes, typed end to end. A transactional outbox for AdonisJS 7.'
+  'Queue background tasks in your Postgres transaction. One commit, zero Redis, typed end to end. A transactional outbox for AdonisJS 7.'
 
 useSeoMeta({
   description,

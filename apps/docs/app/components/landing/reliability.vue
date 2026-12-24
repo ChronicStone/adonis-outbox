@@ -1,9 +1,9 @@
 <template>
   <section id="reliability" class="section wrap" aria-labelledby="reliability-title">
     <LandingHeading id="reliability-title" eyebrow="Production reliability">
-      <template #title>Calm when everything else&nbsp;fails.</template>
-      Workers stall, providers time out, and webhooks arrive twice. Every failure mode is handled by
-      design.
+      <template #title>What happens when a worker&nbsp;stops?</template>
+      Another worker can take over unfinished tasks. For emails and webhooks, the outbox also tracks
+      which messages may already have reached their destination.
     </LandingHeading>
     <div class="modules">
       <LandingLease data-reveal />

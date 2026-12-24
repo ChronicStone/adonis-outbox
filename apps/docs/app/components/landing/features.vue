@@ -4,9 +4,9 @@ const on = ref(false)
 
 <template>
   <section id="features" class="section wrap" aria-labelledby="features-title">
-    <LandingHeading id="features-title" eyebrow="Batteries included">
-      <template #title>Just Postgres. Nothing&nbsp;extra to&nbsp;run.</template>
-      No broker, no cron daemon, no extra infra. Your queue lives right beside your data.
+    <LandingHeading id="features-title" eyebrow="Queue operations">
+      <template #title>Run the queue from&nbsp;Postgres.</template>
+      Schedule work, pause a provider and inspect failures with the database your app already uses.
     </LandingHeading>
     <ul class="cards" data-reveal>
       <li>
@@ -25,8 +25,7 @@ const on = ref(false)
         </div>
         <h3>Integration switches</h3>
         <p class="body">
-          Pause an integration's queue without dropping jobs. Flip it back on and queued tasks drain
-          automatically.
+          Pause email during an outage. New messages stay queued until you enable the mailer again.
         </p>
       </li>
       <li>
@@ -34,10 +33,9 @@ const on = ref(false)
           <p><span>Sat 27 Mar</span><b>09:00</b><span>UTC+1</span></p>
           <p><span>Sun 28 Mar</span><b>09:00</b><span>UTC+2</span></p>
         </div>
-        <h3>Standing clocks</h3>
+        <h3>Recurring tasks</h3>
         <p class="body">
-          Run recurring jobs on an interval or local schedule. Daylight-saving aware, with zero cron
-          servers.
+          Schedule a daily reminder for 09:00 in Paris. It stays at 09:00 when the clocks change.
         </p>
       </li>
       <li>
@@ -47,8 +45,8 @@ const on = ref(false)
         </div>
         <h3>Worker lanes &amp; failover</h3>
         <p class="body">
-          Isolate slow jobs on dedicated workers. If a lane goes offline, other workers pick up the
-          slack automatically.
+          Assign site builds to dedicated workers. Configure a fallback lane to take over if they go
+          offline.
         </p>
       </li>
       <li>
@@ -56,18 +54,18 @@ const on = ref(false)
           <p><code>site:42</code><span class="chip">running</span><span class="next">next</span></p>
           <p><code>site:77</code><span class="chip">running</span></p>
         </div>
-        <h3>Serialized per key</h3>
+        <h3>One build per site</h3>
         <p class="body">
-          Tasks sharing a <code>serialKey</code> never overlap — enforced natively by a Postgres
-          partial unique index.
+          Give builds for the same site a shared <code>serialKey</code>. Other sites can still build
+          in parallel.
         </p>
       </li>
       <li>
         <div class="demo"><LandingGlimpse class="small" name="requeue" /></div>
-        <h3>Queryable queue &amp; CLI</h3>
+        <h3>Queue history</h3>
         <p class="body">
-          Inspect with SQL or <code>node ace outbox:status</code>. Requeue, cancel, ignore, or run
-          now with a full audit trail.
+          Inspect failures with <code>node ace outbox:status</code>. When you requeue a task, its
+          history records who acted and why.
         </p>
       </li>
       <li>
@@ -76,10 +74,10 @@ const on = ref(false)
           <p><code>outbox.record</code><i style="--from: 34%; --to: 48%" /></p>
           <p><code>task invoice.send</code><i class="own" style="--from: 60%; --to: 100%" /></p>
         </div>
-        <h3>OpenTelemetry &amp; instant tests</h3>
+        <h3>Tracing and testing</h3>
         <p class="body">
-          Drop-in OTel spans, typed AdonisJS events like <code>outbox:exhausted</code>, and an
-          in-memory driver for zero-DB tests.
+          Trace attempts with OpenTelemetry, listen for failures in AdonisJS and run handlers in
+          memory during tests.
         </p>
       </li>
     </ul>

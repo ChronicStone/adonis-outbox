@@ -1,10 +1,10 @@
 # Lucid
 
-`adonis-outbox/lucid` works with `@adonisjs/lucid >= 22` on Postgres, and with a plain Knex instance.
+Use `adonis-outbox/lucid` with Lucid 22 or later on Postgres. You can also [pass a Knex client directly](#without-adonisjs) outside AdonisJS.
 
 ## The migration
 
-`node ace configure adonis-outbox --driver=lucid` writes it:
+Run `node ace configure adonis-outbox --driver=lucid` to generate the migration below if the installer hasn’t already created it.
 
 ```ts
 import { BaseSchema } from '@adonisjs/lucid/schema'
@@ -21,13 +21,13 @@ export default class extends BaseSchema {
 }
 ```
 
-With `this.schema`, the statements are queued with the rest of the migration and run in order. `dropOutboxTables` drops every task with the tables.
+Pass `this.schema` to run the statements in order with the rest of the migration. **Rolling back with `dropOutboxTables` deletes the tables and their contents**, including queued tasks and message history.
 
-It creates five tables. `outbox_inbox` is only for [`OutboxInbox`](./inbox.md), and `outbox_switch` for `switches.database()`. An app whose migration ran before they existed works without them, until it adds [the inbox](./inbox.md#add-it-to-an-app-that-already-has-the-outbox) or [the switches](#keep-the-switches-in-the-database).
+The migration creates five tables. You only need `outbox_inbox` for the [inbox](./inbox.md) and `outbox_switch` for [database switches](#keep-the-switches-in-the-database).
 
 ## Your own columns
 
-The migration and the driver must agree on the names, so write the options once. `as const` keeps the types of the columns.
+Share a single options object between the migration and driver so both use the same column names. Add `as const` to preserve literal types.
 
 ```ts
 // database/outbox_options.ts
@@ -80,28 +80,28 @@ declare module 'adonis-outbox' {
 }
 ```
 
-A column is `account_id` in the database and `accountId` in your code. `sqlType` and `defaultSql` are written in the migration as they are, so never build them from user input.
+In this example, `accountId` maps to `account_id`. The migration inserts `sqlType` and `defaultSql` directly into SQL. Use trusted configuration values only.
 
-| Option             | Default                                                                                | What it does                                                                               |
-| ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `schemaName`       | the `search_path` of the connection                                                    | The Postgres schema the tables live in. It must exist.                                     |
-| `tableNames`       | `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox`, `outbox_switch` | Names the tables. Index names start with them.                                             |
-| `enumNames`        | `outbox_task_state`, `outbox_task_attempt_outcome`                                     | Names the enums.                                                                           |
-| `idDefaultSql`     | `gen_random_uuid()`                                                                    | Default of the ids. `uuidv7()` needs Postgres 18.                                          |
-| `columnNaming`     | `snake_case`                                                                           | `camelCase` keeps the property names as column names.                                      |
-| `extraTaskColumns` | none                                                                                   | Your own task columns. One that is not nullable needs a default if any kind has a `clock`. |
+| Option             | Default                                                                                | What it does                                                         |
+| ------------------ | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `schemaName`       | the `search_path` of the connection                                                    | The Postgres schema the tables live in. It must exist.               |
+| `tableNames`       | `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox`, `outbox_switch` | Names the tables. Index names start with them.                       |
+| `enumNames`        | `outbox_task_state`, `outbox_task_attempt_outcome`                                     | Names the enums.                                                     |
+| `idDefaultSql`     | `gen_random_uuid()`                                                                    | Generates row IDs. Postgres 18 also supports `uuidv7()`.             |
+| `columnNaming`     | `snake_case`                                                                           | `camelCase` keeps the property names as column names.                |
+| `extraTaskColumns` | none                                                                                   | Adds task fields. Required fields need defaults for recurring tasks. |
 
-The driver also takes:
+### Driver options
 
-- `connectionName`: a connection of `config/database.ts`, when it is not the primary one.
-- `conflictMergeColumns`: the extra columns that a record merged into a live task may change, when it gives them a value.
-- `filterColumns`: more names for the filters of `outbox.release()`. Each extra column is already a filter under its own name.
+- Set `connectionName` to use a named connection from `config/database.ts` instead of the primary connection.
+- Use `conflictMergeColumns` to choose which custom fields can change when a request merges into an open task.
+- Use `filterColumns` to add aliases for `outbox.release()` filters. Custom columns are already available under their own names.
 
-`createOutboxTables` leaves an existing table as it is. A column added to `extraTaskColumns` later needs its own `alter table` migration.
+Adding a field to `extraTaskColumns` won’t modify an existing table. Write an `ALTER TABLE` migration for that change.
 
 ## Keep the switches in the database
 
-`switches.database()` keeps the [switches](./getting-started.md#hold-tasks-with-switches) in `outbox_switch`:
+Use `switches.database()` to store [switch overrides](./getting-started.md#hold-tasks-with-switches) in the same database as your tasks.
 
 ```ts
 // config/outbox.ts
@@ -123,7 +123,7 @@ declare module 'adonis-outbox' {
 }
 ```
 
-`createOutboxTables` creates the table with the others. An app whose migration already ran adds it alone:
+If you’ve already migrated the queue, add just the switch table in a new migration.
 
 ```ts
 import { BaseSchema } from '@adonisjs/lucid/schema'
@@ -140,15 +140,15 @@ export default class extends BaseSchema {
 }
 ```
 
-The tasks are left alone. Pass the same `outboxOptions` you gave `createOutboxTables` when you customized `schemaName`, `columnNaming` or `tableNames.switches`.
+Pass the same `outboxOptions` you used for `createOutboxTables` so the schema, table and column names match. Dropping the switch table leaves tasks intact.
 
-Run the migration before the workers that need it: without the table, the switches cannot be read, and every kind that has one is held.
+Run this migration before deploying workers that depend on the table. Otherwise the default policy pauses affected tasks until the store becomes available.
 
-A switch that nobody touched has no row. The others have what the last operator said (`enabled`, null once reset), `until`, `reason`, `actor_id`, `updated_at`, and a `revision` that changes with each write. Change them with [`outboxSwitches` or Ace](./getting-started.md#turn-one-off) rather than with a query of yours: they also wake the workers. After a query, call `outboxSwitches.refresh()`.
+A switch uses its default until an operator creates an override. Each write updates `enabled` (`null` after a reset), `until`, `reason`, `actor_id`, `updated_at` and `revision`. Use [the switch service or Ace](./getting-started.md#turn-one-off) to notify workers automatically. After direct SQL changes, call `outboxSwitches.refresh()`.
 
 ## Record in a transaction
 
-`db.transaction` gives a `TransactionClientContract`. Pass it to your models and to `recordIn`:
+Pass the `TransactionClientContract` from `db.transaction` to both the model and `recordIn`. If recording fails, Lucid rolls back the model change too.
 
 ```ts
 // app/services/create_invoice.ts
@@ -176,11 +176,11 @@ export const createInvoice = async (accountId: string, userId: string) =>
   })
 ```
 
-The `requeue(task, tx)` of a handler receives a `TransactionClientContract` too.
+A handler’s `requeue(task, tx)` method receives the same transaction type.
 
 ## The SQL alone
 
-`generateOutboxSql(options)` returns the statements without running them, for a migration tool of your own:
+Use `generateOutboxSql(options)` to inspect the statements or hand them to another migration tool.
 
 ```ts
 import { generateOutboxSql } from 'adonis-outbox/lucid'
@@ -191,11 +191,11 @@ const { down, up } = generateOutboxSql(outboxOptions)
 console.log([...up, ...down].join(';\n'))
 ```
 
-`generateOutboxSwitchSql(options)` returns those of the switch table alone.
+Use `generateOutboxSwitchSql(options)` for just the switch table.
 
 ## Without AdonisJS
 
-`createLucidAdapter` takes one options object. `db` is a Knex instance, the Lucid `db` service, or one of its connections. The schema options go beside it.
+Pass a Knex instance, the Lucid `db` service or a specific connection as `db` in `createLucidAdapter`. Include your schema options in the same object.
 
 ```ts
 import { defineTasks, OutboxService, OutboxWorker, taskDone } from 'adonis-outbox/core'
@@ -217,11 +217,11 @@ export const outbox = new OutboxService({ registry, adapter })
 export const worker = new OutboxWorker({ registry, adapter })
 ```
 
-For switches, give both an `OutboxSwitches` whose `store` is `createLucidSwitchStore({ ...outboxOptions, db })`, as [with Drizzle](./drizzle.md#without-adonisjs).
+To share switch state between your service and worker, give both the same `OutboxSwitches` instance backed by `createLucidSwitchStore({ ...outboxOptions, db })`.
 
 ## Deliveries
 
-`outbox.createDeliveryRunner({ definition: { deliveries, recipients } })` keeps the state of a [DeliveryRunner](./delivery-runner.md) in your own tables:
+Use a [delivery definition](./delivery-runner.md) to track outgoing messages in application tables. Add `recipients` only if each recipient has a separate row.
 
 ```ts
 import outbox from 'adonis-outbox/service'
@@ -237,4 +237,4 @@ export const invoiceEmails = outbox.createDeliveryRunner({
 })
 ```
 
-Column names follow the `columnNaming` of the driver's `schema`, or the one of the definition, and are `snake_case` by default. `columns` names the ones that do not. `planned_at` and `skipped_at` are optional, so the store only uses them when they are named. `statuses` maps the ones your table calls something else, and `SKIPPED: null` says it has no such status.
+Lucid defaults to `snake_case`. Set `columnNaming` to override it, or use `columns` to map individual fields. Explicitly list `planned_at` and `skipped_at` if your table includes them. Both tables accept `schemaName`. Use `statuses` for custom status names and `SKIPPED: null` if your delivery table has no skipped state.

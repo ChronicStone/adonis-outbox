@@ -1,10 +1,10 @@
 # Worker lanes
 
-One `node ace outbox:run` runs every kind of task. Lanes give some kinds a worker of their own, for example builds that need a lot of memory and must run one at a time.
+A large site build can occupy a worker that would otherwise send invoices. By default, `node ace outbox:run` handles all task kinds. Assign builds to a separate lane to keep capacity available for email.
 
 ## A dedicated lane
 
-A lane is a named worker profile in `config/outbox.ts`:
+A **lane** is a named worker configuration. Here, `sites` runs one build or check at a time. The `main` lane handles everything else and takes over site tasks when no `sites` worker is online.
 
 ```ts
 // config/outbox.ts
@@ -35,42 +35,42 @@ node ace outbox:run --lane=sites     # builds only, one at a time
 node ace outbox:run --lane=main      # everything, and the builds while no builder is online
 ```
 
-| Lane option       | What it does                                                          |
-| ----------------- | --------------------------------------------------------------------- |
-| `kinds`           | The only kinds this worker claims. Defaults to all of them.           |
-| `exclude`         | Kinds this worker never claims.                                       |
-| `concurrency`     | Tasks it runs at once. Defaults to `options.concurrency`, which is 4. |
-| `deferWhenOnline` | Kinds it leaves to the workers of another lane while one is online.   |
+| Lane option       | What it does                                                            |
+| ----------------- | ----------------------------------------------------------------------- |
+| `kinds`           | The only kinds this worker claims. Defaults to all of them.             |
+| `exclude`         | Kinds this worker never claims.                                         |
+| `concurrency`     | Maximum active tasks per worker. Defaults to `options.concurrency` (4). |
+| `deferWhenOnline` | Task kinds reserved for another lane while that lane is online.         |
 
-Kinds are checked by the compiler in the config, and by the command when it starts. `--only`, `--exclude`, `--concurrency` and `--defer=sites:site.build,site.check` replace the matching option of the lane, or do without one.
+TypeScript checks the task names and Ace validates them at startup. Use `--only`, `--exclude`, `--concurrency` and `--defer=sites:site.build,site.check` to override individual lane settings.
 
-A lane says which worker runs a kind. A [switch](./getting-started.md#hold-tasks-with-switches) says whether any of them does: while it is off, no lane claims its kinds.
+Lanes decide which workers handle a task. A disabled [switch](./getting-started.md#hold-tasks-with-switches) pauses new claims across every lane.
 
 ## Failover
 
-Every worker writes its name, its lanes and the time in the worker table every 15 seconds. `deferWhenOnline` reads that table.
+Each worker updates its name, lanes and last-seen timestamp in Postgres every 15 seconds (`workerPresenceMs`). Workers use that information to decide when to take over.
 
-- While a `sites` worker is online, `main` leaves it the two kinds.
-- When it stops cleanly, it removes its row first, then finishes what it is running. `main` takes the kinds over within about five seconds, the time it trusts what it last read.
-- When it dies, its row goes stale after a minute, and `main` takes over then.
+- While a `sites` worker is online, `main` skips `site.build` and `site.check`.
+- During graceful shutdown, the worker removes its presence row before finishing its current tasks. The `main` worker can take over new tasks after its cached view expires (`switchCacheMs`, five seconds by default).
+- After a crash, the row becomes stale after `workerStaleMs` (one minute by default). The next refresh lets `main` take over.
 
-`exclude` is for kinds the other workers must never run, even with nobody else to do it. Those wait in the queue.
+Use `exclude` if a worker should never run a particular kind. Those tasks wait until an eligible worker comes online.
 
-`outbox.workerOnline({ lane: 'sites' })` tells a health check whether a lane is up.
+Check the health of the builds lane with `outbox.workerOnline({ lane: 'sites' })`.
 
 ## Claimed kinds and known kinds
 
-`kinds` only limits what a worker **claims**. Every worker knows the whole registry and does the shared work for all of it:
+The `kinds` option limits which tasks a worker can claim. Each worker still loads the full registry for shared maintenance.
 
-- it makes sure each kind with a `clock` has its standing task
-- it takes back tasks whose worker died, whatever their kind
-- it samples the backlog for the gauges
+- It creates missing [standing tasks](https://adonis-outbox.chronicstone.dev/reliability/clocks).
+- It [reclaims tasks](https://adonis-outbox.chronicstone.dev/reliability/fencing-and-leases#when-a-worker-dies) with expired leases across all lanes.
+- It samples the queue for backlog metrics.
 
-So a `main` worker puts a build back in the queue when the builder crashed, and runs its `abandon` if that was the last retry.
+For example, a `main` worker can reclaim a build after the builder crashes. It may also call the build handler’s `abandon` method if the task has exhausted its retries.
 
 ## Serial keys
 
-Tasks with the same `serialKey` never run at the same time, on any worker. A partial unique index enforces it, so it holds even when two workers claim at the same instant. When one of them ends, its worker looks for the next one at once, without waiting for the next poll.
+To prevent two builds for one site from running together, use `site:<id>` as the `serialKey`. Postgres enforces the limit with a partial unique index. Workers can still build other sites in parallel.
 
 ```ts
 import outbox from 'adonis-outbox/service'
@@ -85,11 +85,11 @@ export const rebuildSite = async (siteId: string, userId: string) =>
   })
 ```
 
-Set `serialKey` in the task definition to serialize a whole kind, for example one that calls an API with a limit of one request at a time. A record can replace it, or opt out with `serialKey: null`.
+Set a default `serialKey` in the task definition or override it when recording a task. Pass `serialKey: null` to remove the restriction. A task waiting for a retry releases the key, so another task may run first.
 
 ## Standing clocks
 
-A kind with a `clock` has one standing task that is queued again after each run. There is no cron and no leader to elect: the unique index keeps one standing task however many workers run.
+A `clock` schedules a recurring task. The worker reuses the same row after each run. A unique index keeps the schedule from being created twice, even if several workers start together.
 
 ```ts
 // start/tasks.ts
@@ -118,12 +118,12 @@ export const tasks = defineTasks()({
 })
 ```
 
-- `every` counts from the end of the last run. `dailyAt`, and `monthlyOn` with `at`, are a local time that follows daylight saving.
-- A standing task never ends as `FAILED`. It retries along the ladder, at most an hour apart, and no later than its next run.
-- A standing task cannot be cancelled. Give its kind a [switch](./getting-started.md#hold-tasks-with-switches), and disable that instead.
-- `taskAgain({ at })` picks the next run itself, once.
+- `every` measures time from the end of each run. `dailyAt` and `monthlyOn` use local time and follow daylight saving changes.
+- Recurring tasks keep retrying after errors. The next attempt is due within an hour by default, or at the next scheduled run if that comes first.
+- To pause a recurring task, disable its [switch](./getting-started.md#hold-tasks-with-switches). Attempting to cancel it raises `E_TASK_STANDING_CANCEL`.
+- Use `taskAgain({ at })` to override the next run time once.
 
-The engine never deletes tasks by itself. This handler keeps 30 days of finished tasks and 180 days of failed ones, the defaults:
+Schedule `purgeSettled` to remove closed tasks. The defaults keep failures for 180 days and other closed tasks for 30 days. Standing tasks never close, so [clean up their attempts separately](https://adonis-outbox.chronicstone.dev/reliability/clocks#delete-old-tasks-every-day).
 
 ```ts
 // app/tasks/outbox/purge.ts

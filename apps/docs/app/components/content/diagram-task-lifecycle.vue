@@ -1,9 +1,9 @@
 <script setup lang="ts">
 const RETURNS = [
-  { cost: 'retries reset', name: 'taskAgain', when: 'at its time' },
-  { cost: '1 retry spent', name: 'taskRetry', when: 'after a delay' },
-  { cost: '0 retries spent', name: 'taskWait', when: 'until released' },
-  { cost: '1 retry spent', name: 'lease lost', when: 'at once' },
+  { cost: 'retries reset', name: 'taskAgain', when: 'as scheduled' },
+  { cost: '1 retry used', name: 'taskRetry', when: 'after a delay' },
+  { cost: '0 retries used', name: 'taskWait', when: 'time or signal' },
+  { cost: '1 retry used', name: 'lease lost', when: 'at once' },
 ]
 
 const ENDS = [
@@ -15,7 +15,7 @@ const ENDS = [
 
 <template>
   <DiagramFrame
-    label="A worker claims a queued task and runs it. taskDone, taskSkip and taskFail end it as DONE, SKIPPED or FAILED. taskAgain, taskRetry, a thrown error, taskWait and an expired lease queue it again. An operator can cancel a queued task, and requeue one that was skipped, failed or cancelled."
+    label="A worker claims a queued task. The handler can finish, skip, fail, retry, wait or schedule more work. An operator can cancel a queued task or requeue a skipped, failed or cancelled task."
     wide="760 346"
     narrow="326 680"
   >
@@ -101,7 +101,7 @@ const ENDS = [
       <DiagramCell box="46 632 250 48" tone="graphite" title="CANCELLED" code state="cancel()" />
       <DiagramWire path="46,656 10,656 10,63" faint />
     </template>
-    A thrown error is a <code>taskRetry</code>, and a task with no retry left ends as
-    <code>FAILED</code>. The dotted way back is an operator's <code>requeue()</code>.
+    A thrown error requests a retry. When a one-off task runs out of retries, it normally enters
+    <code>FAILED</code>. The dotted line shows an operator requeueing the task.
   </DiagramFrame>
 </template>

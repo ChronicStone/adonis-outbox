@@ -1,6 +1,6 @@
 <template>
   <DiagramFrame
-    label="While a task is queued, recording the same kind and key again updates its payload, keeps the earlier runAt and returns created: false. While it is running, the record marks the row dirty: whatever the run returns, the task is queued again and runs once more with the new payload."
+    label="Recording the same kind and key updates a queued task with the latest payload and earliest run time. If the task is running, the worker finishes the current attempt and starts another with the new payload."
     wide="760 382"
     narrow="326 566"
   >
@@ -68,7 +68,7 @@
       <DiagramCell box="4 442 148 48" tone="graphite" title="QUEUED" code />
       <DiagramCell box="4 494 148 68" tone="light" label="Running" title="Payload 2" />
     </template>
-    Both records name <code>invoice.send</code> and <code>INV-2041</code>. One open task holds that
-    kind and key.
+    Both requests use <code>invoice.send</code> and <code>INV-2041</code>, so they share a task.
+    Only the next attempt sees an update made during a run.
   </DiagramFrame>
 </template>

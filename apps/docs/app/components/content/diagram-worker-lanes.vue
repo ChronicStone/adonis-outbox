@@ -1,6 +1,6 @@
 <template>
   <DiagramFrame
-    label="While the worker of the sites lane is online, it runs site.build and the main lane leaves that kind to it. When it dies, its row goes stale after 60 seconds and main takes site.build over. Below, two builds with the serial key site:42 run one after the other, while a build with the key site:77 runs at the same time."
+    label="The sites lane handles builds until its worker goes offline. After 60 seconds without a heartbeat, the main lane can take over. Builds for site 42 run in sequence while site 77 builds independently."
     wide="760 468"
     narrow="326 566"
   >
@@ -67,7 +67,7 @@
       <DiagramCell box="0 510 326 56" tone="well" :radius="13" />
       <DiagramCell box="4 514 240 48" tone="light" title="Another site, in parallel" />
     </template>
-    <code>deferWhenOnline</code> reads who shows up in the worker table. A partial unique index lets
-    one running task per key through.
+    <code>deferWhenOnline</code> uses worker presence to decide which lane should claim builds. A
+    unique index allows only one running build per serial key across all lanes.
   </DiagramFrame>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const description = 'What changed in each release of adonis-outbox, and what to do to upgrade.'
+const description = 'Release notes and upgrade instructions for adonis-outbox.'
 
 useSeoMeta({ description, ogDescription: description, ogTitle: 'Changelog', title: 'Changelog' })
 

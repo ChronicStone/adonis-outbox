@@ -1,6 +1,6 @@
 <template>
   <DiagramFrame
-    label="The row of invoice.remind runs on Saturday 27 March at 09:00 in Paris, which is UTC+1. taskDone queues the same row again for Sunday. During the night the clocks go forward from 02:00 to 03:00 and Paris becomes UTC+2. The row runs on Sunday 28 March at 09:00 in Paris, 23 hours later: 08:00 UTC the first day, 07:00 UTC the second."
+    label="In Paris, the clock moves forward from 02:00 to 03:00. A daily 09:00 task runs at 08:00 UTC on Saturday and 07:00 UTC on Sunday, 23 hours apart."
     wide="760 250"
     narrow="326 484"
   >
@@ -75,8 +75,8 @@
       <text class="mono quiet" y="434">07:00 UTC</text>
       <DiagramWire path="106,299 210,299" lit tip="none" />
     </template>
-    <code>dailyAt: '09:00'</code> in <code>Europe/Paris</code> stays 09:00 in Paris. The next run is
-    a row in Postgres, not a line in a crontab.
+    With <code>dailyAt: '09:00'</code> in <code>Europe/Paris</code>, the worker runs at 09:00 local
+    time on both days, even though only 23 hours pass between runs.
   </DiagramFrame>
 </template>
 

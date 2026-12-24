@@ -12,7 +12,7 @@ const NARROW = [
 
 <template>
   <DiagramFrame
-    label="The first delivery of evt_3Nf8 writes its id in outbox_inbox, marks the invoice as paid and records the task that sends the receipt, in one transaction, then answers 204. The second delivery finds the id already filed, runs nothing, returns duplicate: true and answers 204 too."
+    label="The first webhook saves the event ID, marks the invoice paid and queues a receipt. The second delivery finds the same event ID and skips those writes. Both requests return HTTP 204."
     wide="760 416"
     narrow="326 890"
   >
@@ -74,8 +74,8 @@ const NARROW = [
         />
       </g>
     </template>
-    The id of the event commits with the work, so it is filed only if the work was done. A unique
-    index on the consumer and the message id stops the second delivery.
+    Postgres commits the event ID and the invoice update together. A unique index on the consumer
+    and message ID prevents a duplicate delivery from applying the update twice.
   </DiagramFrame>
 </template>
 

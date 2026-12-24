@@ -1,19 +1,19 @@
 # Observability
 
-The outbox reports what it does in four ways. Each one works alone.
+Start with `node ace outbox:status` to see whether work is waiting, paused or failing. To investigate a particular attempt or react to a change, choose the integration that fits the question.
 
-| Use                       | For                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------ |
-| `node ace outbox:status`  | A look at the queue and the switches from a terminal, or as JSON with `--json` |
-| `adonis-outbox/otel`      | OpenTelemetry spans, without writing any code                                  |
-| AdonisJS events and hooks | Reacting to failures in your app: alerts, notices, follow-up tasks             |
-| `telemetry`               | Wide events, logs, gauges, correlation ids, and redaction                      |
+| Use                       | For                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| `node ace outbox:status`  | A look at the queue and the switches from a terminal, or as JSON with `--json`       |
+| `adonis-outbox/otel`      | Trace database work and provider calls under a task attempt.                         |
+| AdonisJS events and hooks | Send alerts or record follow-up tasks when the queue changes.                        |
+| `telemetry`               | Connect your logger, supply correlation IDs, redact errors and report queue metrics. |
 
-`outbox:status` counts what is due, running, waiting, held and failed for each kind, then lists every switch with its state, what it holds, until when and why. `node ace outbox:switches` shows the switches alone, with their defaults, their kinds and where they are kept, and ends with the exit code 1 when one cannot be read. With `--json`, neither prints payloads, nor why and by whom a switch was changed.
+Use `outbox:status` to check each task kind and see which switches are holding work. Run `node ace outbox:switches` for the switch defaults, affected kinds and storage details. It exits with status 1 if a switch is unreadable. The JSON reports omit payloads, switch reasons and operator IDs.
 
 ## OpenTelemetry
 
-Add `OutboxInstrumentation` to your SDK, in the file that runs before the rest of the app:
+Register `OutboxInstrumentation` with your SDK before the application starts.
 
 ```ts
 // otel.ts
@@ -34,23 +34,23 @@ sdk.start()
 | ---------------------- | ------------------------------------------------------------------------------------------------- |
 | `outbox.record`        | Recording one task or a batch. A child of the active span.                                        |
 | `task <kind>`          | One attempt, with its outcome. The root of its own trace.                                         |
-| `outbox.reclaim`       | A pass that took back lost tasks, or failed. Others are quiet.                                    |
+| `outbox.reclaim`       | A scan that reclaimed tasks or encountered an error. Empty scans produce no span.                 |
 | `delivery <name>`      | One run of a [DeliveryRunner](./delivery-runner.md).                                              |
 | `outbox.switch.change` | An operator enabled, disabled or reset a [switch](./getting-started.md#hold-tasks-with-switches). |
 
-A task span carries `task.id`, `task.kind`, `task.key`, `task.attempt`, `task.outcome` and `task.code`, and the events `retry.scheduled`, `wait` and `lease.lost`. A switch span carries `switch.key`, `switch.action`, `switch.actor_id` and `switch.state`. Payloads, results and the reason of a switch are never on a span.
+Filter task spans by `task.id`, `task.kind` or `task.key`. Inspect `task.attempt`, `task.outcome` and `task.code` alongside the `retry.scheduled`, `wait` and `lease.lost` events. Switch spans include `switch.key`, `switch.action`, `switch.actor_id` and `switch.state`. The instrumentation omits payloads, results and switch reasons.
 
-What a handler traces is nested under its task span with `@opentelemetry/api` 1.10 or later. Do not combine the instrumentation with a `telemetry.runInSpan` of your own, or each task gets two spans.
+With `@opentelemetry/api` 1.10 or later, spans created inside the handler appear under the task span. If you also implement `telemetry.runInSpan`, each attempt can appear twice.
 
 ## Events
 
-The provider emits these on the AdonisJS emitter:
+Register listeners on the AdonisJS emitter in the process where the work happens.
 
 | Event                   | When                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------ |
 | `outbox:recorded`       | Tasks were recorded. With `transactional: true`, your transaction has not committed yet.   |
-| `outbox:settled`        | An attempt was settled, also when the task runs again. See `next.state`.                   |
-| `outbox:reclaimed`      | Tasks of a dead worker were taken back.                                                    |
+| `outbox:settled`        | The worker saved an attempt. Check `next.state` to see whether the task will run again.    |
+| `outbox:reclaimed`      | A worker recovered tasks whose leases expired.                                             |
 | `outbox:exhausted`      | A task ended as `FAILED`.                                                                  |
 | `outbox:cancelled`      | An operator cancelled or ignored a task.                                                   |
 | `outbox:switch:changed` | An operator enabled, disabled or reset a switch. Has its `key`, `action` and new `status`. |
@@ -68,11 +68,11 @@ emitter.on('outbox:exhausted', ({ outcome, task }) => {
 })
 ```
 
-They are emitted in the process that did the work, so most of them fire in the worker. `outbox:switch:changed` fires where the change was made, once it is stored: the web server, or the Ace command. A switch that turns back by itself at its `until` emits nothing.
+Events originate in the process that did the work. For a switch change, that’s usually the web server or Ace command. An override expiring at `until` doesn’t emit a new event.
 
 ## Hooks
 
-Use a hook instead of an event when the reaction must commit with the task. `onSettledInTx` runs in the settling transaction: if it throws, the settlement rolls back and the task runs again once its lease ends. What it returns reaches `onSettled`, after commit, as `txResult`.
+A hook such as `onSettledInTx` runs in the transaction that updates the task. Throwing rolls the update back, so a worker can recover the task after the lease expires. On success, the return value reaches `onSettled` as `txResult` after commit.
 
 ```ts
 // config/outbox.ts
@@ -115,18 +115,18 @@ declare module 'adonis-outbox' {
 }
 ```
 
-There are also `onReclaimedInTx` and `onReclaimed`, for the tasks of a dead worker, then `onExhausted`, `onCancelled` and `onSwitchChanged`. A task that fails because its worker died goes through the reclaim hooks, not the settle ones. The hooks after commit cannot undo anything, so an error there is only logged.
+For expired leases, use `onReclaimedInTx` and `onReclaimed`. A task that fails during recovery bypasses the settlement hooks, so cover both paths if you need to capture every failure. Errors from post-commit hooks are logged and can’t undo the transaction.
 
-`hooks`, `telemetry` and `delivery` also take a function of the application, `async (app) => ({ ... })`, to get services from the container.
+To resolve services through the container, supply `hooks`, `telemetry` or `delivery` as a factory such as `async (app) => ({ ... })`.
 
 ## Telemetry
 
-`telemetry` takes any part of `OutboxTelemetry`:
+Implement the parts of `OutboxTelemetry` that your logging and metrics stack needs.
 
-| Method                                             | What it is for                                                                                  |
+| Method                                             | Purpose                                                                                         |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `runWithEvent`                                     | One wide event for each run, reclaim, and outage of the polling, of `LISTEN` or of the switches |
-| `log`                                              | What no event tells: a hook that failed, a message that could not be sent                       |
+| `log`                                              | Reports warnings and errors outside those events, including failed hooks.                       |
 | `getCorrelationId`                                 | Stored as `traceId` on the tasks and attempts written now                                       |
 | `getActiveCause`                                   | Stored as `causedBy` on a recorded task, such as `user:12` or `task:<id>`                       |
 | `reportBacklog`                                    | A sample of the queue every 30 seconds, per kind                                                |
@@ -134,13 +134,13 @@ There are also `onReclaimedInTx` and `onReclaimed`, for the tasks of a dead work
 | `redactOutcome`                                    | Removes what must not be stored from an outcome, before it is settled or traced                 |
 | `runInSpan`, `tagSpan`, `failSpan`, `addSpanEvent` | Your own spans, instead of `OutboxInstrumentation`                                              |
 
-Without `telemetry`, the engine's own warnings go to the AdonisJS logger. Once you give one, include `log`, or they are dropped.
+By default, warnings go to the AdonisJS logger. If you supply a custom `telemetry` object, include `log` to keep receiving them.
 
-An error is told once. With a `runWithEvent` of yours, the error of a run or of an outage goes to `event.error`, and is not logged too. Without one, it goes to `log`.
+With `runWithEvent`, the worker attaches a run or outage error to `event.error`. Otherwise it reports the error through `log`. Using one path avoids duplicate reports.
 
-An outage is told once when it starts and once when it is over, whatever the number of polls or retries in between. `runWithEvent` gets `{ operation: 'tasks.poll', workerId, step, outcome: 'failed' }`, then `outcome: 'recovered'` when every step of the poll that failed works again. A step that starts to fail while another one does is part of the same outage. `LISTEN` does the same with `tasks.listen`, and the switches with `tasks.switches` while [some cannot be read](./getting-started.md#when-they-cannot-be-read). The steps of the poll are independent: a `reportBacklog` or an `onReclaimedInTx` that throws does not stop the worker from running tasks.
+A polling outage starts with a single `tasks.poll` event containing `workerId`, `step` and `outcome: 'failed'`. Further failures belong to the same outage until all affected steps recover. The worker then emits one `outcome: 'recovered'` event. Listener and switch outages follow the same pattern under `tasks.listen` and `tasks.switches`.
 
-`runInSpan` receives the whole task row. `OutboxTelemetry` takes the type of that row, so your own columns are typed too:
+Pass your task row type to `OutboxTelemetry` to access custom columns inside `runInSpan`.
 
 ```ts
 import { trace } from '@opentelemetry/api'
@@ -162,7 +162,7 @@ export const spans: Partial<OutboxTelemetry<InferOutboxTaskRow<typeof outboxSche
 }
 ```
 
-Written straight in `defineConfig`, `telemetry` needs no type at all.
+When you define `telemetry` inline in `defineConfig`, TypeScript infers the type.
 
 ### Evlog
 
@@ -192,11 +192,11 @@ export const outboxTelemetry: Partial<OutboxTelemetry> = {
 }
 ```
 
-Then pass `telemetry: outboxTelemetry` to `defineConfig`. With `OutboxInstrumentation`, `getCorrelationId` as above also links a task to the request that recorded it: the task span carries that trace id as `task.trace_id`.
+Pass `telemetry: outboxTelemetry` to `defineConfig`. With `OutboxInstrumentation`, `getCorrelationId` lets you find the originating request’s trace ID on the task span as `task.trace_id`.
 
 ### Backlog gauges
 
-A worker samples the queue only when `reportBacklog` is given:
+Configure `reportBacklog` to enable queue sampling. The worker reports one `TaskBacklogPoint` per task kind.
 
 ```ts
 import { metrics } from '@opentelemetry/api'
@@ -225,11 +225,11 @@ export const backlogTelemetry: Partial<OutboxTelemetry> = {
 }
 ```
 
-Alert on `oldest_due`: it rises whenever nobody is keeping up, whatever the reason. Tasks behind a switch that is off are counted in `held` and not in `due`, so they do not raise it. Every worker reports the whole queue, so take the maximum across workers, not the sum.
+Alert on `oldest_due` to catch workers falling behind. Check `held` separately because paused tasks don’t increase the age of the oldest due task. Each worker samples the entire queue, so take the maximum across workers to avoid double counting.
 
 ## Diagnostics channels
 
-The engine publishes on `node:diagnostics_channel` tracing channels, which cost nothing without a subscriber. `OutboxInstrumentation` is built on them, and leaves out `inboxProcessChannel`: the request that received the message has its own span.
+The outbox publishes tracing events through `node:diagnostics_channel`. `OutboxInstrumentation` subscribes to the channels below except `inboxProcessChannel`, since the incoming request already has a span.
 
 | Export                | Channel                       | Set on the message when it ends |
 | --------------------- | ----------------------------- | ------------------------------- |
@@ -260,7 +260,7 @@ tracingChannel<TaskExecuteMessage>('adonis_outbox.task.execute').subscribe({
 
 ## A dashboard
 
-`outboxOverview.overview()` returns everything a status page needs: totals, one line per kind, open failures with how many times in a row each failed, clocks with their next run, switches with what each one holds, and attempts per hour and per day.
+Use `outboxOverview.overview()` to display queue totals, per-kind counts, consecutive failures, upcoming clock runs, paused tasks and attempt history by hour or day.
 
 ```ts
 import { outboxOverview } from 'adonis-outbox/service'
@@ -275,4 +275,4 @@ const off = switches.filter((own) => own.state !== 'enabled')
 console.log(totals.failed, failures.length, clocks.length, late.length, off.length)
 ```
 
-`failures` holds whole task rows, payloads included, and `switches` the reason and the actor of each change. Pick the fields you show.
+Return only the fields your dashboard needs. The failure list includes task payloads and the switch report can expose operator IDs and reasons.

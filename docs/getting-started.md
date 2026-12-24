@@ -1,6 +1,8 @@
 # Getting started
 
-This guide takes an AdonisJS 7 app from nothing to a task recorded in a transaction and run by a worker. It needs Node.js 24 and a Postgres database reached through Drizzle or Lucid.
+Save an invoice and queue its email in the same Postgres transaction. If the transaction rolls back, neither row survives. After commit, a worker can send the email even if the web server crashes.
+
+Use an AdonisJS 7 app on Node.js 24 with Postgres and either Drizzle or Lucid. The examples assume your application provides an invoice model and a mailer.
 
 ## 1. Install
 
@@ -8,37 +10,39 @@ This guide takes an AdonisJS 7 app from nothing to a task recorded in a transact
 node ace add adonis-outbox
 ```
 
-It installs the package and asks which database library you use. `--driver=drizzle` or `--driver=lucid` answers in advance. With the package already installed, run `node ace configure adonis-outbox` instead.
+Choose your database driver when Ace prompts you, or pass `--driver=drizzle` or `--driver=lucid`. If the package is already installed, run `node ace configure adonis-outbox`.
 
-It registers the provider and the commands in `adonisrc.ts`, adds the `#tasks/*` import alias, and creates:
+The installer registers the provider and commands in `adonisrc.ts`, adds the `#tasks/*` alias and generates the following files.
 
-| File                                         | What it is                                       |
-| -------------------------------------------- | ------------------------------------------------ |
-| `config/outbox.ts`                           | The driver, the tasks, the options and the types |
-| `start/tasks.ts`                             | Every kind of task                               |
-| `database/outbox_schema.ts`                  | Drizzle only: the tables                         |
-| `database/migrations/…_create_outbox_tables` | Lucid only: the migration that creates them      |
+| File                                         | Purpose                                                        |
+| -------------------------------------------- | -------------------------------------------------------------- |
+| `config/outbox.ts`                           | Connects the driver and task registry and sets worker options. |
+| `start/tasks.ts`                             | Lists the tasks your app can run.                              |
+| `database/outbox_schema.ts`                  | Exports the Drizzle tables and enums.                          |
+| `database/migrations/…_create_outbox_tables` | Creates the tables for Lucid.                                  |
 
-If your AdonisJS version cannot add an alias, add `"#tasks/*": "./app/tasks/*.js"` to the `imports` of `package.json`.
+If the installer couldn’t register the alias, add `"#tasks/*": "./app/tasks/*.js"` to `imports` in `package.json`.
 
 ## 2. Create the tables
 
-**Drizzle.** Add `database/outbox_schema.ts` to the `schema` of `drizzle.config.ts`, then generate and run a migration. Change the `db` import in `config/outbox.ts` to where your Drizzle instance lives.
+**Drizzle.** Include `database/outbox_schema.ts` in the `schema` list in `drizzle.config.ts`. Point the `db` import in `config/outbox.ts` at your client, then generate and apply the migration.
 
 ```sh
 npx drizzle-kit generate
 npx drizzle-kit migrate
 ```
 
-**Lucid.** The migration is ready:
+**Lucid.** Apply the generated migration with Ace.
 
 ```sh
 node ace migration:run
 ```
 
-Both create `outbox_task`, `outbox_task_attempt`, `outbox_worker`, `outbox_inbox` and `outbox_switch`. [Drizzle](./drizzle.md) and [Lucid](./lucid.md) explain how to rename them and add your own columns.
+Both drivers create tables for tasks, attempts, worker presence, incoming message IDs and switches. See [Drizzle](./drizzle.md) or [Lucid](./lucid.md) to customize the schema before you migrate.
 
 ## 3. Declare a task
+
+Register `invoice.send` as the task kind and describe its input, called the payload. This example passes the invoice ID so the worker can load the invoice later.
 
 ```ts
 // start/tasks.ts
@@ -53,7 +57,7 @@ export const tasks = defineTasks()({
 })
 ```
 
-`lazyHandler` is needed because the handler is typed from this registry. Without it, TypeScript refuses the two as circular.
+[`lazyHandler`](https://adonis-outbox.chronicstone.dev/core/tasks#lazyhandler) loads the class on demand and avoids a circular type dependency between the class and this registry.
 
 ## 4. Write its handler
 
@@ -83,24 +87,26 @@ export default class SendInvoice implements TaskHandlerOf<'invoice.send'> {
 }
 ```
 
-A handler answers with one of these:
+Check ownership with `fence()` immediately before sending. A crash after the provider accepts the email can still lead to a duplicate, so [plan for uncertain sends](./delivery-runner.md) before using this in production.
+
+Return an outcome to tell the worker what to do next.
 
 | Outcome                                | What happens next                                                                        |
 | -------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `taskDone(result?)`                    | The task ends as `DONE`. A kind with a clock is queued for its next run.                 |
-| `taskAgain({ at, result? })`           | This run went well, and there is more to do at `at`.                                     |
+| `taskAgain({ at, result? })`           | Saves progress and schedules another successful step at the specified time.              |
 | `taskRetry({ code, error?, result? })` | Runs again at the next step of the retry ladder, or ends as `FAILED` after the last one. |
-| `taskWait({ reason, until })`          | Runs again at `until`, or as soon as `outbox.release()` matches it. Spends no retry.     |
-| `taskSkip(reason)`                     | There is nothing to do anymore. The task ends as `SKIPPED`.                              |
+| `taskWait({ reason, until })`          | Waits for the deadline or an earlier `outbox.release()` without using a retry.           |
+| `taskSkip(reason)`                     | Marks obsolete work as `SKIPPED`.                                                        |
 | `taskFail({ code, error? })`           | Trying again would not help. The task ends as `FAILED`.                                  |
 
-An error the handler throws counts as `taskRetry` with the code `UNEXPECTED_ERROR`.
+If the handler throws, the worker requests a retry with code `UNEXPECTED_ERROR`.
 
-In production, set `retryJitter: 0.2` in the `options` of `config/outbox.ts`: each retry then runs up to 20% sooner than its step, at random, so tasks that failed in the same outage do not all come back at once. It is `0` by default.
+To spread out retries after an outage, set `retryJitter: 0.2` in `config/outbox.ts` under `options`. The worker randomly shortens each delay by up to 20%. The default of `0` keeps each delay fixed.
 
 ## 5. Record it
 
-With Drizzle:
+In Drizzle, pass the same `tx` to the invoice insert and `outbox.recordIn`.
 
 ```ts
 // app/services/create_invoice.ts
@@ -123,13 +129,13 @@ export const createInvoice = async (draft: typeof invoices.$inferInsert, userId:
   })
 ```
 
-With Lucid, the callback of `db.transaction` gives a `TransactionClientContract`, and it is passed the same way. See [Lucid](./lucid.md#record-in-a-transaction).
+In [Lucid](./lucid.md#record-in-a-transaction), pass the `TransactionClientContract` from `db.transaction` to the model and `recordIn`.
 
-Passing `db`, `undefined` or `null` instead of the transaction throws `E_OUTBOX_TRANSACTION_REQUIRED` before any SQL runs. Without a transaction to join, call `outbox.recordStandalone(task)`. The `tx` option of `record`, `recordMany` and `release` is checked the same way: leave it out when there is none.
+`recordIn` requires a transaction. Passing `db`, `undefined` or `null` raises `E_OUTBOX_TRANSACTION_REQUIRED` before the first query. Use `recordStandalone` for an independent task. Other methods such as `recordMany` and `release` accept an optional `tx`.
 
-`key` names the piece of work. While a task of that kind and key is queued or running, recording it again updates its payload, keeps the earlier `runAt`, and makes a running task run once more. Once it has ended, recording it again creates a new task.
+Using the invoice ID as `key` groups requests for the same invoice. Recording the same kind and key while a task is open replaces its payload and keeps the earlier `runAt`. A running handler finishes with its original input before the worker runs it again. Once the task closes, recording it again creates a new task.
 
-`runAt` delays a task. `subject: { type, id }` files it under one of your records, for `outbox.progress()` and `outbox.release()`. When the key is the id of that record, write its type once in the definition instead: `'invoice.send': { subject: 'invoice', ... }`.
+To delay a task, set `runAt`. To look it up by invoice through `progress()` or `release()`, declare `subject: 'invoice'` on the task kind. If the task key differs from the invoice ID, pass `subject: { type, id }` when recording it.
 
 ## 6. Run a worker
 
@@ -137,9 +143,9 @@ Passing `db`, `undefined` or `null` instead of the transaction throws `E_OUTBOX_
 node ace outbox:run
 ```
 
-Run it as its own process, next to the web server. In another terminal, `node ace outbox:status` shows what is due, running, waiting, held by a [switch](#hold-tasks-with-switches) or failed.
+Start the worker alongside your web server and create an invoice. In another terminal, run `node ace outbox:status` to check worker presence and look for pending or failed email tasks.
 
-A worker looks for new tasks once a second. To start them as soon as the transaction commits, give the driver a `listenUrl`. It must be a direct connection to Postgres, because `LISTEN` does not work through a transaction-mode pooler.
+Workers poll every second. Set the driver’s `listenUrl` to receive a notification on commit. Use a direct Postgres connection because a transaction-mode pooler can’t guarantee a persistent `LISTEN` session.
 
 ```ts
 // config/outbox.ts
@@ -165,23 +171,23 @@ declare module 'adonis-outbox' {
 
 ## Hold tasks with switches
 
-When a provider is down, its tasks would use up their retries for nothing. A switch holds them: while it is off, the tasks of its kinds stay queued, and they run once it is back on. Nothing is dropped, and a handler that is already running is not interrupted.
+When a provider is offline, disable its switch to pause new claims. Workers finish active attempts and leave the remaining tasks queued without using their retries.
 
-Declare the switches in a file of their own:
+Group related tasks under one switch so an operator can pause them together.
 
 ```ts
 // start/switches.ts
 import { defineSwitches } from 'adonis-outbox'
 
 export const switches = defineSwitches({
-  mailer: { description: 'Every e-mail' },
+  mailer: { description: 'All outgoing email' },
   crm: { default: 'disabled' },
 })
 ```
 
-A switch is on until someone turns it off, unless its `default` is `disabled`.
+A switch starts enabled unless you set `default: 'disabled'`.
 
-Give them to `defineTasks`. Every kind then names the switch that can hold it, or says `switch: false`. Leaving it out is a compile error, so a new kind that calls a provider cannot be forgotten.
+Pass the catalog to `defineTasks`. TypeScript then requires a known switch name or `switch: false` on every task kind.
 
 ```ts
 // start/tasks.ts
@@ -203,7 +209,7 @@ export const tasks = defineTasks(switches)({
 })
 ```
 
-Then say in `config/outbox.ts` where their state is kept. `switches.database()` uses the `outbox_switch` table of step 2:
+Select the backend in `config/outbox.ts`. The database backend uses the `outbox_switch` table from step 2.
 
 ```ts
 // config/outbox.ts
@@ -229,19 +235,19 @@ declare module 'adonis-outbox' {
 }
 ```
 
-`defineConfig` refuses tasks that name a switch its `switches` do not define.
+TypeScript checks that the backend in `defineConfig` includes every switch referenced by your tasks.
 
-| Where the switches are kept            | Changed by                                                                                                                                                                  |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `switches.database()`                  | Operators, while the workers run. A switch nobody touched has no row, and follows its default.                                                                              |
-| `switches.env({ mailer: env.get(…) })` | The environment, with a restart. Takes `true`, `false`, `1` or `0`, and refuses anything else when the app starts. `{ requireAll: true }` also refuses one without a value. |
-| `switches.static({ mailer: false })`   | The code.                                                                                                                                                                   |
-| `switches.memory()`                    | This process only, for tests.                                                                                                                                               |
-| `switches.custom(…)`                   | Your own store, such as [the feature flags you already have](./existing-schema.md#keep-your-own-switches).                                                                  |
+| Where the switches are kept            | Changed by                                                                                                                                                            |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `switches.database()`                  | Operators can change settings while workers run. Missing rows use the declared default.                                                                               |
+| `switches.env({ mailer: env.get(…) })` | Restart after changing environment values. Accepted values are booleans or the strings `true`, `false`, `1` and `0`. Set `requireAll: true` to reject missing values. |
+| `switches.static({ mailer: false })`   | Change the config and redeploy.                                                                                                                                       |
+| `switches.memory()`                    | This process only, for tests.                                                                                                                                         |
+| `switches.custom(…)`                   | Your own store, such as [the feature flags you already have](./existing-schema.md#keep-your-own-switches).                                                            |
 
 ### Turn one off
 
-From a terminal:
+To pause the mailer for two hours, run the disable command below. You can also enable it early or restore its default.
 
 ```sh
 node ace outbox:switches             # each switch, its state and the kinds it holds
@@ -250,9 +256,9 @@ node ace outbox:switch:enable mailer --reason="Provider is back"
 node ace outbox:switch:reset mailer --reason="Incident is over"   # back to its default
 ```
 
-`--reason` is required, and `--actor` says who. `--for` takes `90s`, `30m`, `2h`, `1h30m` or `1d`: the switch then follows its default again by itself. The three commands that change a switch refuse one that is read-only (`E_SWITCH_READ_ONLY`), or kept in the memory of a process (`E_SWITCH_PROCESS_LOCAL`).
+Include `--reason` with each change. Use `--actor` to identify the operator and `--for` to set a duration such as `90s` or `1h30m`. Overrides expire automatically. Ace requires a writable, shared backend.
 
-From a back office:
+In an admin controller, authorize the operator before changing a switch.
 
 ```ts
 // app/services/mail_switch.ts
@@ -262,14 +268,14 @@ export const holdMails = async (actorId: string, seen: { revision: string | null
   outboxSwitches.disable('mailer', {
     reason: 'Provider outage',
     actorId,
-    until: new Date(Date.now() + 2 * 3_600_000), // left out, until someone enables it
-    ifRevision: seen.revision, // left out, the last change wins
+    until: new Date(Date.now() + 2 * 3_600_000), // omit for an indefinite override
+    ifRevision: seen.revision, // omit to allow the last write to win
   })
 ```
 
-`disable`, `enable` and `reset` return the switch as it is now, as `list()` and `get(key)` do. With the `revision` the operator saw, a switch that someone else changed since is refused with `E_SWITCH_CONFLICT`. They do not check who calls them: keep your authorization in front.
+`disable`, `enable` and `reset` return the updated status. Pass the operator’s last known revision as `ifRevision` to detect a concurrent edit. On `E_SWITCH_CONFLICT`, reload the switch.
 
-They only exist when the switches can be written. With a store that depends on the environment, check it first:
+If you choose a backend based on the environment, check `writable` before enabling these controls.
 
 ```ts
 import { outboxSwitches } from 'adonis-outbox/service'
@@ -280,21 +286,21 @@ if (outboxSwitches.writable) {
 }
 ```
 
-A change wakes the workers that have a `listenUrl`. The others read the switches again within five seconds.
+Listening workers receive a notification. Other workers refresh their cache after five seconds by default.
 
 ### When they cannot be read
 
-A store that fails, or takes longer than two seconds, never lets a held task through. Its switches become `unavailable`, and the tasks of their kinds stay queued. Kinds with `switch: false` go on.
+If a read fails or exceeds two seconds, the default policy pauses affected tasks. Tasks marked `switch: false` remain eligible.
 
-| Option                | Default   | What it does                                                                                                           |
-| --------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `switchCacheMs`       | 5 seconds | How long a worker trusts what it last read. With `0`, it reads the switches before each claim.                         |
-| `switchReadTimeoutMs` | 2 seconds | How long it waits for the store.                                                                                       |
-| `switchOnError`       | `'hold'`  | `'lastKnown'` goes on with what each switch last said, and holds only the ones it never read since the worker started. |
+| Option                | Default   | What it does                                                                                           |
+| --------------------- | --------- | ------------------------------------------------------------------------------------------------------ |
+| `switchCacheMs`       | 5 seconds | Cache lifetime. Set to `0` to refresh before every claim.                                              |
+| `switchReadTimeoutMs` | 2 seconds | How long it waits for the store.                                                                       |
+| `switchOnError`       | `'hold'`  | Choose `'lastKnown'` to reuse the last known state. A worker with no cached state waits for the store. |
 
 ## Validating payloads
 
-`payload` and `result` take any [Standard Schema v1](https://standardschema.dev) validator. Here is the same payload with VineJS and with Zod:
+Use any [Standard Schema v1](https://standardschema.dev) validator for `payload` and `result`, including VineJS, Zod, Valibot or ArkType. Use `unchecked<T>()` only if you want TypeScript checks without runtime validation.
 
 ```ts
 import { defineTasks, taskDone, unchecked } from 'adonis-outbox'
@@ -312,20 +318,20 @@ export const examples = defineTasks()({
     handler: async (task) => taskDone({ rows: task.payload.day.getDate() }),
   },
   'report.typed': {
-    payload: unchecked<{ accountId: string }>(), // typed, never checked
+    payload: unchecked<{ accountId: string }>(), // TypeScript only, no runtime validation
     handler: async (task) => taskDone({ account: task.payload.accountId }),
   },
 })
 ```
 
-- A refused payload throws `OutboxValidationError` from `recordIn`, with its `issues`, before any query. Your transaction is not aborted by it.
-- What the schema returns is stored as JSON and goes through the schema again when the task runs, so a schema must accept its own output. For a date in Zod, use `z.coerce.date()`, not `z.date()`.
-- A stored payload that no longer matches its schema ends the task as `FAILED` with the code `INVALID_PAYLOAD`. Keep the schema compatible with what is already queued.
-- A kind with a `clock` is recorded by the worker without a payload, so its schema must accept `{}` or be left out.
+- `recordIn` checks the payload before issuing SQL. An `OutboxValidationError` includes the schema’s `issues` and leaves your transaction usable.
+- A worker validates the stored JSON again. Use `z.coerce.date()` for a date that will come back as an ISO string.
+- Keep the schema compatible with queued payloads. An incompatible change can cause existing tasks to fail with `INVALID_PAYLOAD`.
+- Recurring tasks start with an empty payload. Omit the schema or make sure it accepts `{}`.
 
 ## Testing
 
-`processDue()` runs the due tasks one after the other and returns how many ran, without starting a worker:
+Call `processDue()` to run eligible tasks in sequence and get the number of attempts processed. The default limit is 100.
 
 ```ts
 import { outboxWorker } from 'adonis-outbox/service'
@@ -333,7 +339,7 @@ import { outboxWorker } from 'adonis-outbox/service'
 const ran = await outboxWorker.processDue()
 ```
 
-It reads the switches afresh, and throws `E_SWITCH_UNAVAILABLE` when one it needs cannot be read. `outboxSwitches.fake()` keeps them in memory until `restore()`, whatever their store:
+`processDue` reads switches directly and raises `E_SWITCH_UNAVAILABLE` if a required switch can’t be read. Use `outboxSwitches.fake()` to simulate an outage in memory, then call `restore()` during cleanup.
 
 ```ts
 import { outboxSwitches, outboxWorker } from 'adonis-outbox/service'
@@ -345,12 +351,12 @@ console.log(await outboxWorker.processDue()) // 0: the invoices are held
 outboxSwitches.restore()
 ```
 
-`drivers.memory()` keeps tasks in memory, for a test that needs no database. `switches.database()` is then in memory too.
+Use `drivers.memory()` to test without Postgres. The in-memory driver keeps tasks and database-backed switches in the same process.
 
 ## Next
 
-- [Drizzle](./drizzle.md) or [Lucid](./lucid.md): your own columns, foreign keys and indexes
-- [Inbox](./inbox.md): webhooks and broker messages handled once, however often they arrive
-- [DeliveryRunner](./delivery-runner.md): e-mails and webhooks that must not leave twice
-- [Worker lanes](./worker-lanes.md): dedicated workers, serial keys and clocks
-- [Observability](./observability.md): traces, events, logs and gauges
+- Customize the schema with [Drizzle](./drizzle.md) or [Lucid](./lucid.md).
+- Use the [inbox](./inbox.md) to recognize duplicate webhooks.
+- Track outgoing emails and webhooks with [DeliveryRunner](./delivery-runner.md).
+- Assign work to [dedicated workers](./worker-lanes.md) or schedule recurring tasks.
+- Connect [traces, logs and queue metrics](./observability.md) to your monitoring tools.

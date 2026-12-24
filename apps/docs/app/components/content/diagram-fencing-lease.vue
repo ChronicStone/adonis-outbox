@@ -1,6 +1,6 @@
 <template>
   <DiagramFrame
-    label="Worker 1 claims a task with token a7f2, sends two heartbeats, then stalls. Two minutes after the last heartbeat its lease expires and the task is queued again. Worker 2 claims it with token c91e, sends the e-mail and settles it as DONE. When worker 1 wakes up, its fence finds another token and throws E_TASK_LEASE_LOST, so it sends nothing."
+    label="Worker 1 stops renewing its lease. Two minutes after the last heartbeat, the lease expires. Worker 2 claims the task with a new token and sends the email. When worker 1 resumes, its ownership check fails."
     wide="760 330"
     narrow="326 556"
   >
@@ -87,7 +87,7 @@
       <DiagramWire path="230,488 206,488" tip="dot" />
       <DiagramWire path="0,340 326,340" lit tip="none" />
     </template>
-    White is the worker that owns the task. When the stalled one wakes up, the row holds another
-    token: <code>signal</code> aborts, <code>fence()</code> throws, and its send never runs.
+    The white bar shows which worker owns the task. Worker 1 resumes with an old token, so
+    <code>fence()</code> throws before it can send a second email.
   </DiagramFrame>
 </template>

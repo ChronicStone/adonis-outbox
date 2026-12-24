@@ -8,7 +8,7 @@ const ATTRIBUTES = [
 
 <template>
   <DiagramFrame
-    label="Two traces. In the request, the span outbox.record is a child of POST /invoices. Later, in the worker, the span task invoice.send is the root of its own trace. It carries task.kind, task.attempt and task.outcome, and the span delivery invoice.send is its child."
+    label="The HTTP request contains an outbox.record span. The worker starts a separate trace for task invoice.send, with delivery invoice.send as a child span."
     wide="760 426"
     narrow="326 516"
   >
@@ -66,8 +66,8 @@ const ATTRIBUTES = [
       <DiagramCell box="0 468 326 48" tone="well" :radius="12" />
       <DiagramCell box="136 472 150 40" tone="light" title="DeliveryRunner" />
     </template>
-    White spans come from <code>OutboxInstrumentation</code>. They never hold a payload or a result.
-    With <code>getCorrelationId</code>, <code>task.trace_id</code> names the request that recorded
-    the task.
+    The white spans come from <code>OutboxInstrumentation</code>. Use
+    <code>getCorrelationId</code> to link the worker trace to the original request through
+    <code>task.trace_id</code>.
   </DiagramFrame>
 </template>

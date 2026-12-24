@@ -39,7 +39,7 @@ const narrow = climb(39.4, 32, 236, 150)
 
 <template>
   <DiagramFrame
-    label="Seven retries wait 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, 12 hours and 24 hours, each up to 20% less with a jitter of 0.2. The eighth failed run is FAILED and stays visible. taskWait spends no retry: the task waits until a time, or until outbox.release() makes it due now."
+    label="The seven default delays are one minute, five minutes, thirty minutes, two hours, six hours, twelve hours and one day. With 20 percent jitter each delay can be up to a fifth shorter. Waiting uses no retries."
     wide="760 446"
     narrow="326 442"
   >
@@ -61,7 +61,7 @@ const narrow = climb(39.4, 32, 236, 150)
 
       <text class="heading" y="341">While it waits</text>
       <text class="mono bright" x="122" y="341">taskWait({ until })</text>
-      <text class="end" x="760" y="341">No retry spent</text>
+      <text class="end" x="760" y="341">No retry used</text>
       <DiagramCell box="0 360 760 56" tone="well" :radius="13" />
       <DiagramCell box="4 364 424 48" tone="graphite" title="QUEUED" code />
       <DiagramCell box="432 364 112 48" tone="light" title="Due now" center />
@@ -88,7 +88,7 @@ const narrow = climb(39.4, 32, 236, 150)
       <text class="small quiet middle" x="308" y="257">8th</text>
 
       <text class="heading" y="317">While it waits</text>
-      <text class="end" x="326" y="317">No retry spent</text>
+      <text class="end" x="326" y="317">No retry used</text>
       <text class="mono bright" y="339">taskWait({ until })</text>
       <DiagramCell box="0 356 326 56" tone="well" :radius="13" />
       <DiagramCell box="4 360 148 48" tone="graphite" title="QUEUED" code />
@@ -97,8 +97,8 @@ const narrow = climb(39.4, 32, 236, 150)
       <DiagramWire path="174,434 174,408" tip="dot" />
       <text class="mono bright" x="186" y="437">outbox.release()</text>
     </template>
-    Heights are on a log scale. A <code>FAILED</code> task stays visible until an operator requeues
-    or ignores it.
+    The bars use a logarithmic scale so you can see the shorter delays. After eight consecutive
+    failures, a one-off task normally enters <code>FAILED</code>.
   </DiagramFrame>
 </template>
 
