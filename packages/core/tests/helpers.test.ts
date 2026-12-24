@@ -201,6 +201,7 @@ describe('distinct records', () => {
       {
         ...base,
         payload: { v: 3 },
+        subject: undefined,
         runAt: EARLIER,
         notifyUserId: 'u1',
         accountId: 'a2',

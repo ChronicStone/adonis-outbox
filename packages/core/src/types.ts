@@ -262,6 +262,11 @@ export interface TaskKindFields<
   result?: TResult
   /** Makes a worker keep one standing task of this kind, re-armed after each run. */
   clock?: TaskClock
+  /**
+   * The type of record a task of this kind works on. The id of that record is the `key` of the task,
+   * so a task recorded under another name gives its own `subject`. A standing task has none.
+   */
+  subject?: string
   /** The serial key of the standing task, and of a recorded task that gives none. */
   serialKey?: string
   /** Replaces the default retry ladder for this kind. */
@@ -286,6 +291,7 @@ export interface AnyTaskKindDefinition {
   payload?: AnySchema
   result?: AnySchema
   clock?: TaskClock
+  subject?: string
   serialKey?: string
   retryLadderMs?: readonly number[]
   handler: TaskHandlerInput<any, any, any>
@@ -367,8 +373,11 @@ export type TaskHandlerFor<
 export interface TaskRecordBase {
   /** Names the piece of work: one live task exists per kind and key. */
   key: string
-  createdBy: string
-  runAt?: Date
+  /** Who asked. Left out, `'system'`, or `'reconcile'` when `recordMissing` records it. */
+  createdBy?: string
+  /** Not before this time. Now, when left out or `null`. */
+  runAt?: Date | null
+  /** Left out, it is the `subject` of the kind with the `key` as its id, or none. */
   subject?: { type: string; id: string }
   /** Left out, the kind's own serial key applies. `null` gives the task none. */
   serialKey?: string | null

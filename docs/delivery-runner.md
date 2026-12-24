@@ -327,7 +327,6 @@ export const recordMissingEmails = async () =>
       kind: 'invoice.send' as const,
       key: id,
       payload: { deliveryId: id },
-      createdBy: 'reconcile',
     }))
   })
 ```

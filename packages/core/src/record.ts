@@ -35,8 +35,8 @@ const coalesceExtra = (previous: TaskRecordInput, next: TaskRecordInput) => {
 
 /**
  * Merges the records of one batch that name the same work, because one statement cannot update a
- * row twice. The latest record wins, runs at the earliest of their times, and keeps the
- * application columns it leaves empty.
+ * row twice. The latest record wins, runs at the earliest of their times, and keeps the author, the
+ * subject and the application columns it leaves empty.
  */
 export const distinctTaskRecords = <TInput extends TaskRecordInput>(
   inputs: readonly TInput[],
@@ -65,6 +65,8 @@ export const distinctTaskRecords = <TInput extends TaskRecordInput>(
     records.set(identity, {
       ...input,
       ...mergeExtra(previous, input),
+      createdBy: input.createdBy ?? previous.createdBy,
+      subject: input.subject ?? previous.subject,
       runAt: before < runAt ? before : runAt,
     })
   }

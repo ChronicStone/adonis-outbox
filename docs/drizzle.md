@@ -183,7 +183,7 @@ Work can exist without its task: rows imported by hand, or written before the ta
 ```ts
 import { withoutOpenTask } from 'adonis-outbox/drizzle'
 import outbox from 'adonis-outbox/service'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { tasks } from '#database/outbox_schema'
 import { invoices } from '#database/schema'
 import { db } from '#services/db'
@@ -196,7 +196,7 @@ export const recordMissingInvoices = async () =>
       .where(
         and(
           eq(invoices.status, 'sending'),
-          withoutOpenTask({ tasks, kind: 'invoice.send', key: sql`${invoices.id}::text` }),
+          withoutOpenTask({ tasks, kind: 'invoice.send', key: invoices.id }),
         ),
       )
       .limit(limit)
@@ -205,7 +205,6 @@ export const recordMissingInvoices = async () =>
       kind: 'invoice.send' as const,
       key: id,
       payload: { invoiceId: id },
-      createdBy: 'reconcile',
       accountId,
     }))
   })

@@ -95,6 +95,34 @@ describe('recording', () => {
     expect(adapter.tasks().map((task) => task.serialKey)).toStrictEqual(['provider', 'mine', null])
   })
 
+  test('files a task under the record of its kind unless it gives its own subject', async () => {
+    const { adapter, service } = outbox(
+      defineTasks()({ mail: { handler }, invoice: { subject: 'invoice', handler } }),
+    )
+
+    await service.recordMany([
+      { ...base, kind: 'invoice', key: 'i1' },
+      { ...base, kind: 'invoice', key: 'i2', subject: { type: 'user', id: 'u1' } },
+      { ...base, kind: 'mail', key: '1' },
+    ])
+
+    expect(
+      adapter.tasks().map(({ subjectType, subjectId }) => [subjectType, subjectId]),
+    ).toStrictEqual([
+      ['invoice', 'i1'],
+      ['user', 'u1'],
+      [null, null],
+    ])
+  })
+
+  test('runs a task with no planned time now', async () => {
+    const setup = outbox(registry)
+
+    await setup.service.record({ ...base, kind: 'mail', key: '1', runAt: null }, { now: NOW })
+
+    expect(setup.only().runAt).toStrictEqual(NOW)
+  })
+
   test('takes a serial key that may be undefined, whichever way it records', async () => {
     const { adapter, service } = outbox(registry)
 
@@ -377,6 +405,34 @@ describe('recording many', () => {
     expect(recorded).toBe(5)
     expect(limits).toStrictEqual([2, 2, 2])
     expect(adapter.tasks()).toHaveLength(5)
+  })
+
+  test('keeps the author and the subject a duplicate leaves out', async () => {
+    const { adapter, service } = outbox(registry)
+    const subject = { type: 'user', id: 'u1' }
+
+    await service.recordMany([
+      { kind: 'mail', key: 'twice', createdBy: 'user:1', subject },
+      { kind: 'mail', key: 'twice' },
+    ])
+
+    expect(adapter.tasks()).toMatchObject([
+      { key: 'twice', createdBy: 'user:1', subjectType: 'user', subjectId: 'u1' },
+    ])
+  })
+
+  test('says who asked, when the record does not', async () => {
+    const { adapter, service } = outbox(registry)
+
+    await service.record({ kind: 'mail', key: 'plain' })
+    await service.recordMissing(async () => [
+      { kind: 'mail', key: 'missing' },
+      { kind: 'mail', key: 'named', createdBy: 'import' },
+    ])
+
+    const authors = Object.fromEntries(adapter.tasks().map((task) => [task.key, task.createdBy]))
+
+    expect(authors).toStrictEqual({ plain: 'system', missing: 'reconcile', named: 'import' })
   })
 })
 

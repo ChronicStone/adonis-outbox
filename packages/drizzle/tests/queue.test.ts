@@ -79,7 +79,7 @@ const missing = async () => {
   const found = await db
     .select()
     .from(reports)
-    .where(withoutOpenTask({ tasks: schema.tasks, kind: 'mail', key: sql`${reports.id}::text` }))
+    .where(withoutOpenTask({ tasks: schema.tasks, kind: 'mail', key: reports.id }))
     .orderBy(reports.id)
 
   return found.map((report) => report.id)
@@ -500,6 +500,20 @@ describe('work nobody recorded', () => {
     await expect(missing()).resolves.toStrictEqual(
       ['CANCELLED', 'DONE', 'SKIPPED', 'none', 'other-kind', 'retried'].toSorted(),
     )
+  })
+
+  test('is found by a key that is not text', async () => {
+    await db.insert(reports).values([{ id: '1' }, { id: '2' }])
+    await store({ key: '1' })
+
+    const found = await db
+      .select()
+      .from(reports)
+      .where(
+        withoutOpenTask({ tasks: schema.tasks, kind: 'mail', key: sql`${reports.id}::integer` }),
+      )
+
+    expect(found).toStrictEqual([{ id: '2' }])
   })
 
   test('is recorded batch after batch until none is left', async () => {
