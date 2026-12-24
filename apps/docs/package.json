@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@shikijs/vitepress-twoslash": "4.8.2",
+    "@vercel/analytics": "2.0.1",
     "better-sqlite3": "13.2.0",
     "docus": "5.15.1",
     "nuxt": "4.7.1",
