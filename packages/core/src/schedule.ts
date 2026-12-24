@@ -4,19 +4,36 @@ import type { TaskClock } from './types.js'
 const DAY_MS = 24 * 60 * 60 * 1000
 const TIME_OF_DAY = /^(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d)$/u
 
+/** One per time zone: making a formatter costs a hundred times more than using it. */
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
+const formatterOf = (timeZone: string) => {
+  const known = formatters.get(timeZone)
+
+  if (known) {
+    return known
+  }
+
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+
+  formatters.set(timeZone, formatter)
+
+  return formatter
+}
+
 /** What a clock on the wall shows in the time zone, written as if it were UTC. */
 const wallClockMs = (input: { date: Date; timeZone: string }) => {
   const parts = new Map(
-    new Intl.DateTimeFormat('en-US', {
-      timeZone: input.timeZone,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    })
+    formatterOf(input.timeZone)
       .formatToParts(input.date)
       .map((part) => [part.type, Number(part.value)]),
   )

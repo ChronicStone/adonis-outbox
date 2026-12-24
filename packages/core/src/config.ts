@@ -168,16 +168,25 @@ const clockProblem = (clock: TaskClock) => {
   }
 }
 
+/** The clocks that can be armed. The workers `with` makes share them, and do not check them again. */
+const soundClocks = new WeakSet<TaskClock>()
+
 /** Throws on a clock that could not be armed: its task would never run. */
 export const assertClocks = (registry: AnyTaskRegistry) => {
   for (const [kind, { clock }] of Object.entries(registry)) {
-    const problem = clock ? clockProblem(clock) : null
+    if (!clock || soundClocks.has(clock)) {
+      continue
+    }
+
+    const problem = clockProblem(clock)
 
     if (problem) {
       throw new OutboxError(`The clock of ${kind} is invalid: ${problem}`, {
         code: 'E_TASK_CLOCK_INVALID',
       })
     }
+
+    soundClocks.add(clock)
   }
 }
 
