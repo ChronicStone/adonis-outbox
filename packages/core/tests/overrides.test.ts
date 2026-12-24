@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, test } from 'vite-plus/test'
+import { describe, expect, expectTypeOf, test, vi } from 'vite-plus/test'
 import {
   createMemoryAdapter,
   createStaticSwitchStore,
@@ -113,6 +113,35 @@ const switches = (enabled: boolean) =>
   })
 
 describe('outboxWorker.with', () => {
+  test('does not check again the clocks it shares', () => {
+    const clocked = defineTasks()({
+      daily: { handler, clock: { dailyAt: '04:00', timeZone: 'Europe/Paris' } },
+    })
+
+    const { worker } = outbox(clocked)
+    const formatter = vi.spyOn(Intl, 'DateTimeFormat')
+    const reading = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts')
+
+    try {
+      worker.with({ workerId: 'second' })
+
+      expect(formatter).not.toHaveBeenCalled()
+      expect(reading).not.toHaveBeenCalled()
+    } finally {
+      formatter.mockRestore()
+      reading.mockRestore()
+    }
+  })
+
+  test('checks again a clock that was changed since', () => {
+    const clock = { dailyAt: '04:00', timeZone: 'Europe/Paris' }
+    const { worker } = outbox(defineTasks()({ daily: { handler, clock } }))
+
+    clock.timeZone = 'Nowhere/Bad'
+
+    expect(() => worker.with({ workerId: 'second' })).toThrow('The clock of daily is invalid')
+  })
+
   test('shares everything but what it is given, and has a name of its own', async () => {
     const settled: string[] = []
     const { telemetry, events } = recordingTelemetry()

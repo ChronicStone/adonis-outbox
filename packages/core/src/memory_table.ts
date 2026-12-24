@@ -24,26 +24,36 @@ export class MemoryTable<TRow extends MemoryRow> {
 
   /** The matching rows, with what the transaction wrote so far. */
   select(matches: (row: TRow) => boolean, tx?: MemoryTransaction): TRow[] {
-    const visible = new Map(this.rows)
+    // A transaction writes a few rows: the table is read as it is, and not copied for them.
+    const written = new Map<string, TRow | null>()
 
     for (const write of tx?.writes.values() ?? []) {
-      if (write.table !== this) {
-        continue
-      }
-
-      if (write.row) {
+      if (write.table === this) {
         // SAFETY: the write belongs to this table, checked above, so `put` gave it one of its rows.
-        visible.set(write.id, write.row as TRow)
-      } else {
-        visible.delete(write.id)
+        written.set(write.id, write.row as TRow | null)
       }
     }
 
-    return visible
-      .values()
-      .filter(matches)
-      .map((row) => structuredClone(row))
-      .toArray()
+    const found: TRow[] = []
+
+    const keep = (row: TRow | null | undefined) => {
+      if (row && matches(row)) {
+        found.push(structuredClone(row))
+      }
+    }
+
+    // In the order of the table, then the rows the transaction added, as before.
+    for (const [id, row] of this.rows) {
+      keep(written.has(id) ? written.get(id) : row)
+    }
+
+    for (const [id, row] of written) {
+      if (!this.rows.has(id)) {
+        keep(row)
+      }
+    }
+
+    return found
   }
 
   put(tx: MemoryTransaction, row: TRow) {

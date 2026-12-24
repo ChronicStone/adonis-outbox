@@ -183,12 +183,12 @@ export const createMemoryAdapter = <
 
   /** Writes a task that becomes live or running again, unless its unique keys are taken. */
   const saveTask = (tx: Tx, task: Task) => {
-    const others = tasks.select((other) => other.id !== task.id && isLive(other), tx)
+    // Only the rows that would clash are copied, not every live task.
+    const clashes = (matches: (other: Task) => boolean) =>
+      tasks.select((other) => other.id !== task.id && isLive(other) && matches(other), tx).length >
+      0
 
-    if (
-      isLive(task) &&
-      others.some((other) => other.kind === task.kind && other.key === task.key)
-    ) {
+    if (isLive(task) && clashes((other) => other.kind === task.kind && other.key === task.key)) {
       throw new MemoryUniqueViolationError(
         `A live task already exists for ${task.kind}:${task.key}.`,
       )
@@ -197,9 +197,7 @@ export const createMemoryAdapter = <
     if (
       task.state === TASK_STATES.RUNNING &&
       task.serialKey !== null &&
-      others.some(
-        (other) => other.state === TASK_STATES.RUNNING && other.serialKey === task.serialKey,
-      )
+      clashes((other) => other.state === TASK_STATES.RUNNING && other.serialKey === task.serialKey)
     ) {
       throw new MemoryUniqueViolationError(`A task already runs with the key ${task.serialKey}.`)
     }

@@ -168,16 +168,34 @@ const clockProblem = (clock: TaskClock) => {
   }
 }
 
+/**
+ * What each clock said when it was found sound. The workers `with` makes share their clocks, and do
+ * not check them again unless one was changed since.
+ */
+const soundClocks = new WeakMap<TaskClock, string>()
+
 /** Throws on a clock that could not be armed: its task would never run. */
 export const assertClocks = (registry: AnyTaskRegistry) => {
   for (const [kind, { clock }] of Object.entries(registry)) {
-    const problem = clock ? clockProblem(clock) : null
+    if (!clock) {
+      continue
+    }
+
+    const said = JSON.stringify(clock)
+
+    if (soundClocks.get(clock) === said) {
+      continue
+    }
+
+    const problem = clockProblem(clock)
 
     if (problem) {
       throw new OutboxError(`The clock of ${kind} is invalid: ${problem}`, {
         code: 'E_TASK_CLOCK_INVALID',
       })
     }
+
+    soundClocks.set(clock, said)
   }
 }
 
