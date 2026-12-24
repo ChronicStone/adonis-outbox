@@ -129,7 +129,7 @@ Passing `db`, `undefined` or `null` instead of the transaction throws `E_OUTBOX_
 
 `key` names the piece of work. While a task of that kind and key is queued or running, recording it again updates its payload, keeps the earlier `runAt`, and makes a running task run once more. Once it has ended, recording it again creates a new task.
 
-`runAt` delays a task. `subject: { type, id }` files it under one of your records, for `outbox.progress()` and `outbox.release()`.
+`runAt` delays a task. `subject: { type, id }` files it under one of your records, for `outbox.progress()` and `outbox.release()`. When the key is the id of that record, write its type once in the definition instead: `'invoice.send': { subject: 'invoice', ... }`.
 
 ## 6. Run a worker
 

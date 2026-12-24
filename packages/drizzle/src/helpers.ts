@@ -14,16 +14,19 @@ import type { OutboxSchema } from './schema.js'
  *
  * ```ts
  * db.select().from(exports).where(
- *   withoutOpenTask({ tasks, kind: 'exports.build', key: sql`${exports.id}::text` }),
+ *   withoutOpenTask({ tasks, kind: 'exports.build', key: exports.id }),
  * )
  * ```
+ *
+ * The `key` is read as text, so a uuid or number column is given as it is.
  */
 export const withoutOpenTask = (input: {
   tasks: OutboxSchema['tasks']
   kind: string
   key: SQLWrapper | string
 }): SQL => {
-  const { key, kind, tasks } = input
+  const { kind, tasks } = input
+  const key = sql`cast(${input.key} as text)`
   const ignored = alias(tasks, 'ignored')
   const newer = alias(tasks, 'newer')
   const open = taskStateList([TASK_STATES.QUEUED, TASK_STATES.RUNNING, TASK_STATES.FAILED])
@@ -61,6 +64,6 @@ export const untaskedDelivery = (input: {
   return and(
     inArray(statusColumn(table), [statuses.PLANNED, statuses.PROCESSING]),
     table.plannedAt ? isNotNull(table.plannedAt) : undefined,
-    withoutOpenTask({ tasks: input.tasks, kind: taskKind, key: sql`${table.id}::text` }),
+    withoutOpenTask({ tasks: input.tasks, kind: taskKind, key: table.id }),
   )
 }

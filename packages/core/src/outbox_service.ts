@@ -32,6 +32,7 @@ import { validateRecordedPayload } from './schema.js'
 import { taskRecordChannel } from './tracing.js'
 import type { TaskRecordMessage } from './tracing.js'
 import type {
+  AnyTaskKindDefinition,
   AnyTaskRegistry,
   OutboxTask,
   OutboxTaskAttempt,
@@ -51,6 +52,10 @@ export interface OperatorInput {
   actorId?: string | null
   now?: Date
 }
+
+/** The record a task works on, for a kind that says what type of record it is. */
+const kindSubject = (definition: AnyTaskKindDefinition | undefined, key: string) =>
+  definition?.subject === undefined ? undefined : { type: definition.subject, id: key }
 
 /** Records tasks, and lets the application and its operators act on them. */
 export class OutboxService<
@@ -255,7 +260,9 @@ export class OutboxService<
     while (true) {
       const missing = await findMissing(batchSize)
 
-      const batch = await this.recordMany(missing)
+      const batch = await this.recordMany(
+        missing.map((record) => ({ ...record, createdBy: record.createdBy ?? 'reconcile' })),
+      )
 
       recorded += batch.length
 
@@ -623,23 +630,26 @@ export class OutboxService<
     const traceId = this.config.telemetry.getCorrelationId()
     const cause = this.config.telemetry.getActiveCause(traceId)
 
-    return records.map((record) => ({
-      kind: record.kind,
-      key: record.key,
-      payload: record.payload,
-      runAt: record.runAt ?? now,
-      subjectType: record.subject?.type ?? null,
-      subjectId: record.subject?.id ?? null,
-      serialKey:
-        record.serialKey === undefined
-          ? (this.registry[record.kind]?.serialKey ?? null)
-          : record.serialKey,
-      causedBy: record.causedBy ?? cause,
-      createdBy: record.createdBy,
-      traceId,
-      // SAFETY: what the engine does not own in a record is what `TExtraInput` declares.
-      extra: recordExtra(record) as TExtraInput,
-    }))
+    return records.map((record) => {
+      const definition = this.registry[record.kind]
+      const subject = record.subject ?? kindSubject(definition, record.key)
+
+      return {
+        kind: record.kind,
+        key: record.key,
+        payload: record.payload,
+        runAt: record.runAt ?? now,
+        subjectType: subject?.type ?? null,
+        subjectId: subject?.id ?? null,
+        serialKey:
+          record.serialKey === undefined ? (definition?.serialKey ?? null) : record.serialKey,
+        causedBy: record.causedBy ?? cause,
+        createdBy: record.createdBy ?? 'system',
+        traceId,
+        // SAFETY: what the engine does not own in a record is what `TExtraInput` declares.
+        extra: recordExtra(record) as TExtraInput,
+      }
+    })
   }
 
   private async insertAll(input: {
