@@ -118,7 +118,7 @@ export const tasks = defineTasks()({
 })
 ```
 
-- `every` counts from the end of the last run. `dailyAt` is a local time that follows daylight saving.
+- `every` counts from the end of the last run. `dailyAt`, and `monthlyOn` with `at`, are a local time that follows daylight saving.
 - A standing task never ends as `FAILED`. It retries along the ladder, at most an hour apart, and no later than its next run.
 - A standing task cannot be cancelled. Give its kind a [switch](./getting-started.md#hold-tasks-with-switches), and disable that instead.
 - `taskAgain({ at })` picks the next run itself, once.

@@ -206,8 +206,14 @@ export type HandlerResolver = <THandler extends TaskHandler<any, any, any>>(
 // Definitions
 // ---------------------------------------------------------------------------
 
-/** When a standing task runs again: after an interval, or at a local time that follows daylight saving. */
-export type TaskClock = { every: number } | { dailyAt: string; timeZone: string }
+/**
+ * When a standing task runs again: after an interval, or at a local time that follows daylight saving,
+ * each day or on one day of the month. A month too short for `monthlyOn` runs on its last day.
+ */
+export type TaskClock =
+  | { every: number }
+  | { dailyAt: string; timeZone: string }
+  | { monthlyOn: number; at: string; timeZone: string }
 
 /**
  * Without switches, a kind says nothing. As soon as an application has some, every kind names the one
