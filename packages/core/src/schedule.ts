@@ -2,7 +2,7 @@ import { DEFAULT_RETRY_LADDER_MS } from './constants.js'
 import type { TaskClock } from './types.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const DAILY_AT = /^(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d)$/u
+const TIME_OF_DAY = /^(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d)$/u
 
 /** What a clock on the wall shows in the time zone, written as if it were UTC. */
 const wallClockMs = (input: { date: Date; timeZone: string }) => {
@@ -43,26 +43,26 @@ const zonedInstant = (input: { wallMs: number; timeZone: string }) => {
   )
 }
 
-/** The first run of the clock strictly after `after`. */
-export const nextClockRun = (clock: TaskClock, after: Date): Date => {
-  if ('every' in clock) {
-    return new Date(after.getTime() + clock.every)
-  }
-
-  const time = DAILY_AT.exec(clock.dailyAt)?.groups
+const timeOfDay = (value: string) => {
+  const time = TIME_OF_DAY.exec(value)?.groups
 
   if (!time) {
-    throw new RangeError(`A clock runs at HH:MM, not at "${clock.dailyAt}".`)
+    throw new RangeError(`A clock runs at HH:MM, not at "${value}".`)
   }
 
+  return { hour: Number(time.hour), minute: Number(time.minute) }
+}
+
+const nextDailyRun = (clock: Extract<TaskClock, { dailyAt: string }>, after: Date) => {
+  const { hour, minute } = timeOfDay(clock.dailyAt)
   const today = new Date(wallClockMs({ date: after, timeZone: clock.timeZone }))
 
   const wallMs = Date.UTC(
     today.getUTCFullYear(),
     today.getUTCMonth(),
     today.getUTCDate(),
-    Number(time.hour),
-    Number(time.minute),
+    hour,
+    minute,
   )
 
   const candidate = zonedInstant({ wallMs, timeZone: clock.timeZone })
@@ -70,6 +70,40 @@ export const nextClockRun = (clock: TaskClock, after: Date): Date => {
   return candidate > after
     ? candidate
     : zonedInstant({ wallMs: wallMs + DAY_MS, timeZone: clock.timeZone })
+}
+
+const nextMonthlyRun = (clock: Extract<TaskClock, { monthlyOn: number }>, after: Date) => {
+  const { hour, minute } = timeOfDay(clock.at)
+
+  if (!Number.isInteger(clock.monthlyOn) || clock.monthlyOn < 1 || clock.monthlyOn > 31) {
+    throw new RangeError(`A clock runs on a day from 1 to 31, not on ${clock.monthlyOn}.`)
+  }
+
+  const today = new Date(wallClockMs({ date: after, timeZone: clock.timeZone }))
+  const year = today.getUTCFullYear()
+
+  const runIn = (month: number) => {
+    // Day 0 of the next month is the last day of this one.
+    const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+
+    return zonedInstant({
+      wallMs: Date.UTC(year, month, Math.min(clock.monthlyOn, lastDay), hour, minute),
+      timeZone: clock.timeZone,
+    })
+  }
+
+  const thisMonth = runIn(today.getUTCMonth())
+
+  return thisMonth > after ? thisMonth : runIn(today.getUTCMonth() + 1)
+}
+
+/** The first run of the clock strictly after `after`. */
+export const nextClockRun = (clock: TaskClock, after: Date): Date => {
+  if ('every' in clock) {
+    return new Date(after.getTime() + clock.every)
+  }
+
+  return 'monthlyOn' in clock ? nextMonthlyRun(clock, after) : nextDailyRun(clock, after)
 }
 
 /** The wait before the next retry, or null once the ladder is used up. */

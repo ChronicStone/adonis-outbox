@@ -1659,6 +1659,8 @@ describe('a worker that could not work', () => {
     { dailyAt: '25:00', timeZone: 'UTC' },
     { dailyAt: 'noon', timeZone: 'UTC' },
     { dailyAt: '04:00', timeZone: 'Europe/Nowhere' },
+    { monthlyOn: 0, at: '04:00', timeZone: 'UTC' },
+    { monthlyOn: 1, at: 'noon', timeZone: 'UTC' },
   ])('is refused for the clock %o', (clock) => {
     expect(() => outbox(defineTasks()({ sync: { clock, handler } }))).toThrow(
       'The clock of sync is invalid',

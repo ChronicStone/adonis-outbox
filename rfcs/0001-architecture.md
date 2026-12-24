@@ -102,6 +102,7 @@ export const tasks = defineTasks(switches)({
 export type TaskClock =
   | { every: number }
   | { dailyAt: string; timeZone: string }
+  | { monthlyOn: number; at: string; timeZone: string }
 ```
 
 `defineTask` and `defineTasks` accept **Standard Schema v1** (`StandardSchemaV1<Input, Output>`) for both `payload` and `result` — compatible natively with **VineJS v4** (`vine.create(...)`), **Zod v4** (`z.object(...)`), **Valibot v1**, **ArkType**, or the built-in zero-overhead pass-through helper `unchecked<T>()`:
