@@ -133,6 +133,15 @@ describe('outboxWorker.with', () => {
     }
   })
 
+  test('checks again a clock that was changed since', () => {
+    const clock = { dailyAt: '04:00', timeZone: 'Europe/Paris' }
+    const { worker } = outbox(defineTasks()({ daily: { handler, clock } }))
+
+    clock.timeZone = 'Nowhere/Bad'
+
+    expect(() => worker.with({ workerId: 'second' })).toThrow('The clock of daily is invalid')
+  })
+
   test('shares everything but what it is given, and has a name of its own', async () => {
     const settled: string[] = []
     const { telemetry, events } = recordingTelemetry()

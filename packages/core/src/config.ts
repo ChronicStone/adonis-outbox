@@ -168,13 +168,22 @@ const clockProblem = (clock: TaskClock) => {
   }
 }
 
-/** The clocks that can be armed. The workers `with` makes share them, and do not check them again. */
-const soundClocks = new WeakSet<TaskClock>()
+/**
+ * What each clock said when it was found sound. The workers `with` makes share their clocks, and do
+ * not check them again unless one was changed since.
+ */
+const soundClocks = new WeakMap<TaskClock, string>()
 
 /** Throws on a clock that could not be armed: its task would never run. */
 export const assertClocks = (registry: AnyTaskRegistry) => {
   for (const [kind, { clock }] of Object.entries(registry)) {
-    if (!clock || soundClocks.has(clock)) {
+    if (!clock) {
+      continue
+    }
+
+    const said = JSON.stringify(clock)
+
+    if (soundClocks.get(clock) === said) {
       continue
     }
 
@@ -186,7 +195,7 @@ export const assertClocks = (registry: AnyTaskRegistry) => {
       })
     }
 
-    soundClocks.add(clock)
+    soundClocks.set(clock, said)
   }
 }
 
